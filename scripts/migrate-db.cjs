@@ -29,6 +29,8 @@ const schemaPath = path.join(process.cwd(), 'db', 'schema.sql');
 
   try {
     await connection.query(schema);
+    const mfaSchema = await fs.readFile(path.join(process.cwd(), 'db', 'mfa.sql'), 'utf8');
+    await connection.query(mfaSchema);
     const [tables] = await connection.query('SHOW TABLES');
     console.log(`Migration completed. Tables available: ${tables.length}`);
     for (const row of tables) {

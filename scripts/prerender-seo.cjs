@@ -583,6 +583,7 @@ const routeSnapshotContent = {
     links: [
       ['/co-delame', 'Jak systém funguje'],
       ['/programy', 'Programy podpory'],
+      ['/programy/jailbreak', 'O programu JAILBREAK'],
       ['/metodika', 'Veřejná metodika'],
       [projectTeaser.path, 'Upoutávka projektu'],
       ['/zapojeni', 'Možnosti zapojení']

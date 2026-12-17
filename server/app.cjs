@@ -1,5 +1,10 @@
 const crypto = require('node:crypto');
 const { query } = require('./db.cjs');
+const mfa = require('./mfa.cjs');
+const {
+  contentError, contentRecord, contentRow, contentRows, deleteNewsContent,
+  publishedNewsRecord, saveContent, listRevisions, restoreRevision
+} = require('./content-store.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 const nodemailer = require('nodemailer');
@@ -8,6 +13,7 @@ const { PDFBool, PDFDocument, PDFName } = require('pdf-lib');
 const newsBrandMedia = require('../src/newsBrandMedia.json');
 const staticNews = require('../src/staticNews.json');
 const socialPreview = require('../src/socialPreview.json');
+const publicContact = require('../src/publicContact.json');
 const {
   clearOAuthStateCookie,
   clearSessionCookie,
@@ -81,6 +87,144 @@ function sendPdf(response, statusCode, buffer, fileName) {
 
 function isUnknownColumnError(error) {
   return error && (error.code === 'ER_BAD_FIELD_ERROR' || error.errno === 1054);
+}
+
+function isMissingTableError(error) {
+  return error && (error.code === 'ER_NO_SUCH_TABLE' || error.errno === 1146);
+}
+
+const defaultSiteSettings = {
+  organizationName: 'REST||ART Integrace',
+  seoTitle: 'RESTART Integrace | REST||ART - oficiální projekt druhých šancí',
+  seoDescription: 'RESTART Integrace (REST||ART) je oficiální projekt druhých šancí. Pomáhá lidem v sociální krizi znovu získat stabilitu, práci, bydlení a důstojnost.'
+};
+
+const createSiteSettingsTable = `CREATE TABLE IF NOT EXISTS site_settings (
+  id TINYINT UNSIGNED NOT NULL PRIMARY KEY,
+  organization_name VARCHAR(180) NOT NULL,
+  seo_title VARCHAR(220) NOT NULL,
+  seo_description VARCHAR(500) NOT NULL,
+  contact_email VARCHAR(190) NOT NULL,
+  contact_phone VARCHAR(50) NOT NULL,
+  updated_by CHAR(36) NULL,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`;
+
+function publicSiteSettings(row) {
+  const phoneDisplay = row?.contact_phone || publicContact.phoneDisplay || publicContact.phone;
+  return {
+    organizationName: row?.organization_name || defaultSiteSettings.organizationName,
+    seoTitle: row?.seo_title || defaultSiteSettings.seoTitle,
+    seoDescription: row?.seo_description || defaultSiteSettings.seoDescription,
+    publicContact: {
+      email: row?.contact_email || publicContact.email,
+      phone: phoneDisplay.replace(/[\s()-]/g, ''),
+      phoneDisplay
+    },
+    updatedAt: row?.updated_at || null
+  };
+}
+
+async function readSiteSettings() {
+  try {
+    const rows = await query(
+      'SELECT organization_name, seo_title, seo_description, contact_email, contact_phone, updated_at FROM site_settings WHERE id = 1 LIMIT 1'
+    );
+    return publicSiteSettings(rows[0]);
+  } catch (error) {
+    if (!isMissingTableError(error)) throw error;
+    return publicSiteSettings(null);
+  }
+}
+
+async function getSiteSettings(_request, response) {
+  sendJson(response, 200, { settings: await readSiteSettings() });
+}
+
+async function getAdminSiteSettings(request, response) {
+  const admin = await requireAdmin(request, response);
+  if (!admin) return;
+  sendJson(response, 200, { settings: await readSiteSettings() });
+}
+
+async function updateSiteSettings(request, response) {
+  const admin = await requireAdmin(request, response);
+  if (!admin) return;
+  let body;
+  try {
+    body = await readBody(request);
+  } catch {
+    sendJson(response, 400, { error: 'Nastavení musí obsahovat platný JSON.' });
+    return;
+  }
+  const fields = {
+    organizationName: { column: 'organization_name', maxLength: 180 },
+    seoTitle: { column: 'seo_title', maxLength: 220 },
+    seoDescription: { column: 'seo_description', maxLength: 500 }
+  };
+  if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some((key) => !Object.hasOwn(fields, key) && key !== 'publicContact')) {
+    sendJson(response, 400, { error: 'Nastavení obsahuje nepodporovaná pole.' });
+    return;
+  }
+  const updates = {};
+  for (const [key, field] of Object.entries(fields)) {
+    if (!Object.hasOwn(body, key)) continue;
+    const value = body[key];
+    const normalized = typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '';
+    if (!normalized || normalized.length > field.maxLength || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value)) {
+      sendJson(response, 400, { error: `${key} musí být neprázdný text do ${field.maxLength} znaků.` });
+      return;
+    }
+    updates[field.column] = normalized;
+  }
+  if (Object.hasOwn(body, 'publicContact')) {
+    const contact = body.publicContact;
+    if (!contact || typeof contact !== 'object' || Array.isArray(contact) || Object.keys(contact).some((key) => !['email', 'phone'].includes(key))) {
+      sendJson(response, 400, { error: 'Kontakt může obsahovat pouze e-mail a telefon.' });
+      return;
+    }
+    if (Object.hasOwn(contact, 'email')) {
+      if (typeof contact.email !== 'string' || contact.email.length > 190 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact.email.trim())) {
+        sendJson(response, 400, { error: 'Doplňte platný kontaktní e-mail.' });
+        return;
+      }
+      updates.contact_email = contact.email.trim();
+    }
+    if (Object.hasOwn(contact, 'phone')) {
+      const phone = typeof contact.phone === 'string' ? contact.phone.trim() : '';
+      if (!/^\+?[\d ()-]{7,50}$/.test(phone) || !/^\+?[1-9]\d{6,14}$/.test(phone.replace(/[\s()-]/g, ''))) {
+        sendJson(response, 400, { error: 'Doplňte platné telefonní číslo včetně případné předvolby.' });
+        return;
+      }
+      updates.contact_phone = phone;
+    }
+  }
+  const columnsToUpdate = Object.keys(updates);
+  if (columnsToUpdate.length === 0) {
+    sendJson(response, 400, { error: 'Vyberte alespoň jednu hodnotu k uložení.' });
+    return;
+  }
+  const values = {
+    organization_name: defaultSiteSettings.organizationName,
+    seo_title: defaultSiteSettings.seoTitle,
+    seo_description: defaultSiteSettings.seoDescription,
+    contact_email: publicContact.email,
+    contact_phone: publicContact.phoneDisplay || publicContact.phone,
+    ...updates
+  };
+  const columns = Object.keys(values);
+  const sql = `INSERT INTO site_settings (id, ${columns.join(', ')}, updated_by)
+    VALUES (1, ${columns.map(() => '?').join(', ')}, ?)
+    ON DUPLICATE KEY UPDATE ${columnsToUpdate.map((column) => `${column} = VALUES(${column})`).join(', ')}, updated_by = VALUES(updated_by)`;
+  const save = () => query(sql, [...Object.values(values), admin.id]);
+  try {
+    await save();
+  } catch (error) {
+    if (!isMissingTableError(error)) throw error;
+    await query(createSiteSettingsTable);
+    await save();
+  }
+  sendJson(response, 200, { settings: await readSiteSettings() });
 }
 
 const transientDatabaseErrorCodes = new Set(['ECONNREFUSED', 'ECONNRESET', 'EPIPE', 'ETIMEDOUT', 'PROTOCOL_CONNECTION_LOST']);
@@ -388,6 +532,35 @@ function publicNewsRow(row) {
   };
 }
 
+function fallbackNewsRecord(item) {
+  const publishAt = new Date(`${item.date}T00:00:00.000Z`).toISOString();
+  return publicNewsRow({
+    ...item,
+    body: Array.isArray(item.body) ? item.body.join('\n') : item.body || '',
+    status: 'published', publishAt, hasPublishedVersion: true, version: 0, updatedAt: publishAt, createdAt: publishAt
+  });
+}
+
+async function readNewsRecords(admin = false) {
+  const rows = await contentRows('news');
+  const records = new Map(builtInNewsSitemapRows.map((item) => [item.id, fallbackNewsRecord(item)]));
+  for (const row of rows) {
+    const record = admin ? row.deleted_at ? null : contentRecord('news', row) : publishedNewsRecord(row);
+    if (record) records.set(row.id, publicNewsRow(record));
+    else records.delete(row.id);
+  }
+  return Array.from(records.values())
+    .filter((item) => admin || Date.parse(item.publishAt) <= Date.now())
+    .sort((left, right) => String(right.publishAt || right.createdAt || right.date).localeCompare(String(left.publishAt || left.createdAt || left.date)));
+}
+
+async function readContentBody(request) {
+  let body;
+  try { body = await readBody(request); } catch { throw contentError(400, 'Požadavek musí obsahovat platný JSON.'); }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) throw contentError(400, 'Obsah musí být JSON objekt.');
+  return body;
+}
+
 function newsPublicPath(row) {
   if (row.tag === secondChanceStoryTag) return `/pribehy-druhe-sance/${encodeURIComponent(row.id)}`;
   return `/aktuality/${slugifyPathSegment(row.tag || 'Aktuality projektu')}/${slugifyPathSegment(row.slug || row.title || row.id)}`;
@@ -439,21 +612,6 @@ function publicAbsoluteUrl(value) {
   }
 }
 
-async function uniqueNewsSlug(requestedSlug, title, id) {
-  const base = slugifyPathSegment(requestedSlug || title);
-  let candidate = base;
-  let suffix = 2;
-  try {
-    while ((await query('SELECT id FROM news WHERE slug = ? AND id <> ? LIMIT 1', [candidate, id])).length > 0) {
-      candidate = `${base}-${suffix}`;
-      suffix += 1;
-    }
-  } catch (error) {
-    if (!isUnknownColumnError(error)) throw error;
-  }
-  return candidate;
-}
-
 const publicDocumentsRoot = path.resolve(__dirname, '..', 'public', 'documents');
 const portalRoles = ['applicant', 'client', 'volunteer', 'investor', 'patron', 'contributor', 'donor', 'user'];
 const assignableRoles = ['admin', 'editor', ...portalRoles];
@@ -471,6 +629,38 @@ const roleLabels = {
   donor: 'Jednorázový dárce',
   user: 'Uživatel'
 };
+
+async function publicRegistrationStats(request, response) {
+  try {
+    const rows = await query(
+      `SELECT COUNT(*) AS count FROM users WHERE is_active = 1 AND role IN (${portalRoles.map(() => '?').join(', ')})`,
+      portalRoles
+    );
+    const rawCount = rows[0]?.count;
+    const registeredUsers = typeof rawCount === 'number' || (typeof rawCount === 'string' && /^\d+$/.test(rawCount))
+      ? Number(rawCount)
+      : NaN;
+    if (!Number.isSafeInteger(registeredUsers) || registeredUsers < 0) throw new Error('Invalid registration count.');
+    sendJson(response, 200, { stats: { registeredUsers, updatedAt: new Date().toISOString() } });
+  } catch {
+    sendJson(response, 503, { error: 'Statistiky registrací jsou dočasně nedostupné.' });
+  }
+}
+
+async function publicClientStats(request, response) {
+  try {
+    const rows = await query('SELECT COUNT(DISTINCT id) AS count FROM clients');
+    const rawCount = rows[0]?.count;
+    const registeredClients = typeof rawCount === 'number' || (typeof rawCount === 'string' && /^\d+$/.test(rawCount))
+      ? Number(rawCount)
+      : NaN;
+    if (!Number.isSafeInteger(registeredClients) || registeredClients < 0) throw new Error('Invalid client count.');
+    sendJson(response, 200, { stats: { registeredClients, updatedAt: new Date().toISOString() } });
+  } catch {
+    sendJson(response, 503, { error: 'Počet klientů je dočasně nedostupný.' });
+  }
+}
+
 const documentMimeTypes = {
   '.pdf': 'application/pdf',
   '.jpg': 'image/jpeg',
@@ -598,7 +788,8 @@ async function currentUser(request) {
     'SELECT id, role, name, email, phone, is_active, created_at FROM users WHERE id = ? AND is_active = 1 LIMIT 1',
     [payload.id]
   );
-  return rows[0] || null;
+  const user = rows[0];
+  return user && await mfa.sessionAllowed(user, payload) ? user : null;
 }
 
 function requireFields(body, fields) {
@@ -674,6 +865,9 @@ function getMailTransporter() {
     host: process.env.SMTP_HOST,
     port,
     secure: process.env.SMTP_SECURE === '1' || port === 465,
+    connectionTimeout: 5000,
+    greetingTimeout: 5000,
+    socketTimeout: 8000,
     auth:
       process.env.SMTP_USER && process.env.SMTP_PASS
         ? {
@@ -917,8 +1111,8 @@ async function login(request, response) {
   let roleClause = '';
   let params = [email];
   if (requestedRole === 'admin') {
-    roleClause = 'AND role = ?';
-    params = [email, 'admin'];
+    roleClause = 'AND role IN (?, ?)';
+    params = [email, 'admin', 'editor'];
   } else if (requestedRole === 'client' || isPortalRole(requestedRole)) {
     roleClause = `AND role IN (${portalRoles.map(() => '?').join(', ')})`;
     params = [email, ...portalRoles];
@@ -940,21 +1134,98 @@ async function login(request, response) {
     return;
   }
 
+  const authentication = await mfa.beginPrimaryAuthentication(user);
+  if (authentication.mfa) {
+    sendJson(response, 200, { user: null, mfa: authentication.mfa }, {
+      'set-cookie': [clearSessionCookie(), mfa.challengeCookie(authentication.challengeToken)]
+    });
+    return;
+  }
   await query('UPDATE users SET last_login_at = NOW() WHERE id = ?', [user.id]);
-  sendJson(response, 200, { user: publicUser(user) }, { 'set-cookie': sessionCookie(createSessionToken(user)) });
+  sendJson(response, 200, { user: publicUser(user) }, {
+    'set-cookie': [sessionCookie(createSessionToken(user, authentication.authentication)), mfa.clearChallengeCookie()]
+  });
 }
 
 async function me(request, response) {
   const user = await currentUser(request);
   if (!user) {
-    sendJson(response, 200, { user: null });
+    const pending = await mfa.pending(request);
+    sendJson(response, 200, { user: null, ...(pending ? { mfa: pending } : {}) });
     return;
   }
   sendJson(response, 200, { user: publicUser(user) });
 }
 
-async function logout(_request, response) {
-  sendJson(response, 200, { ok: true }, { 'set-cookie': clearSessionCookie() });
+async function logout(request, response) {
+  if (parseCookies(request.headers.cookie || '')[mfa.challengeCookieName]) await mfa.cancel(request);
+  sendJson(response, 200, { ok: true }, { 'set-cookie': [clearSessionCookie(), mfa.clearChallengeCookie()] });
+}
+
+async function notifyMfaChange(user, action) {
+  try {
+    const transporter = getMailTransporter();
+    if (!transporter) return;
+    await transporter.sendMail({
+      from: process.env.SMTP_FROM,
+      to: user.email,
+      subject: 'Změna zabezpečení účtu | REST||ART Integrace',
+      text: [
+        `Dobrý den${user.name ? `, ${user.name}` : ''},`, '', action, '',
+        `Čas změny: ${new Date().toLocaleString('cs-CZ', { timeZone: 'Europe/Prague' })}.`,
+        'Pokud jste změnu neprovedli, kontaktujte správce webu a zabezpečte svůj účet.',
+        '', 'REST||ART Integrace'
+      ].join('\n')
+    });
+  } catch {
+    // Never undo a completed security change because delivery is unavailable.
+    console.warn('[auth] security change notification could not be delivered.');
+  }
+}
+
+async function handleMfa(request, response, url) {
+  const action = url.pathname.slice('/api/auth/mfa/'.length);
+  if (request.method === 'GET' && action === 'status') {
+    sendJson(response, 200, await mfa.status(request));
+    return;
+  }
+  if (request.method !== 'POST') {
+    sendJson(response, 405, { error: 'Method not allowed.' });
+    return;
+  }
+  if (action === 'cancel') {
+    await mfa.cancel(request);
+    sendJson(response, 200, { ok: true }, { 'set-cookie': mfa.clearChallengeCookie() });
+    return;
+  }
+  if (action === 'setup') {
+    sendJson(response, 200, await mfa.setup(request));
+    return;
+  }
+  if (!['enable', 'verify', 'disable', 'recovery-codes'].includes(action)) {
+    sendJson(response, 404, { error: 'Not found.' });
+    return;
+  }
+  const body = await readBody(request);
+  const operation = action === 'recovery-codes' ? mfa.rotateRecoveryCodes : mfa[action];
+  const result = await operation(request, body.code);
+  if (action === 'recovery-codes') {
+    await notifyMfaChange(result.user, 'Pro váš účet byly vytvořeny nové záložní kódy. Předchozí záložní kódy už neplatí.');
+    sendJson(response, 200, { recoveryCodes: result.recoveryCodes });
+    return;
+  }
+  if (action === 'enable') await notifyMfaChange(result.user, 'Pro váš účet bylo zapnuto dvoufázové ověření.');
+  if (action === 'disable') await notifyMfaChange(result.user, 'Pro váš účet bylo vypnuto dvoufázové ověření.');
+  if (action !== 'disable') {
+    try { await query('UPDATE users SET last_login_at = NOW() WHERE id = ?', [result.user.id]); }
+    catch { console.warn('[auth] last login timestamp could not be updated.'); }
+  }
+  sendJson(response, 200, action === 'disable' ? { ok: true } : {
+    user: publicUser(result.user),
+    ...(result.recoveryCodes ? { recoveryCodes: result.recoveryCodes } : {})
+  }, {
+    'set-cookie': [sessionCookie(createSessionToken(result.user, result.authentication)), mfa.clearChallengeCookie()]
+  });
 }
 
 async function startGoogleLogin(request, response, url) {
@@ -1037,13 +1308,14 @@ async function finishGoogleLogin(request, response, url) {
         linkHref: `#/admin?tab=users&user=${encodeURIComponent(user.id)}`,
         createdBy: user.id
       });
+      const authentication = await mfa.beginPrimaryAuthentication(user);
       await query('UPDATE users SET last_login_at = NOW() WHERE id = ?', [user.id]);
       sendRedirect(response, googleRedirect(request, target), {
-        'set-cookie': [clearOAuthStateCookie(), sessionCookie(createSessionToken(user))]
+        'set-cookie': [clearOAuthStateCookie(), mfa.clearChallengeCookie(), sessionCookie(createSessionToken(user, authentication.authentication))]
       });
       return;
     }
-    if (target === 'admin' && user.role !== 'admin') {
+    if (target === 'admin' && !['admin', 'editor'].includes(user.role)) {
       sendRedirect(response, googleRedirect(request, target, 'google-admin-denied'), { 'set-cookie': clearOAuthStateCookie() });
       return;
     }
@@ -1055,9 +1327,16 @@ async function finishGoogleLogin(request, response, url) {
       sendRedirect(response, googleRedirect(request, target, 'google-inactive'), { 'set-cookie': clearOAuthStateCookie() });
       return;
     }
+    const authentication = await mfa.beginPrimaryAuthentication(user);
+    if (authentication.mfa) {
+      sendRedirect(response, googleRedirect(request, target, 'mfa'), {
+        'set-cookie': [clearOAuthStateCookie(), clearSessionCookie(), mfa.challengeCookie(authentication.challengeToken)]
+      });
+      return;
+    }
     await query('UPDATE users SET last_login_at = NOW() WHERE id = ?', [user.id]);
     sendRedirect(response, googleRedirect(request, target), {
-      'set-cookie': [clearOAuthStateCookie(), sessionCookie(createSessionToken(user))]
+      'set-cookie': [clearOAuthStateCookie(), mfa.clearChallengeCookie(), sessionCookie(createSessionToken(user, authentication.authentication))]
     });
   } catch (error) {
     console.warn('[auth] google login failed:', error.message);
@@ -1117,49 +1396,45 @@ async function confirmPasswordReset(request, response) {
     [hashPassword(password), rows[0].user_id]
   );
   await query('UPDATE password_resets SET used_at = NOW() WHERE id = ?', [rows[0].id]);
+  await mfa.revokeSessions(rows[0].user_id);
   sendJson(response, 200, { ok: true, message: 'Heslo bylo úspěšně změněno. Můžete se přihlásit.' });
 }
 
 async function loadPublishedNewsRows(limit = 500) {
-  let rows;
-  try {
-    rows = await query(
-      `SELECT id, title, slug, tag, image_url, DATE_FORMAT(published_at, '%Y-%m-%d') AS date, excerpt, body
-       FROM news
-       WHERE status = 'published'
-       ORDER BY published_at DESC, created_at DESC
-       LIMIT ?`,
-      [limit]
-    );
-  } catch (error) {
-    if (!isUnknownColumnError(error)) throw error;
-    try {
-      rows = await query(
-        `SELECT id, title, tag, image_url, DATE_FORMAT(published_at, '%Y-%m-%d') AS date, excerpt, body
-         FROM news
-         WHERE status = 'published'
-         ORDER BY published_at DESC, created_at DESC
-         LIMIT ?`,
-        [limit]
-      );
-    } catch (legacyError) {
-      if (!isUnknownColumnError(legacyError)) throw legacyError;
-      rows = await query(
-        `SELECT id, title, DATE_FORMAT(published_at, '%Y-%m-%d') AS date, excerpt, body
-         FROM news
-         WHERE status = 'published'
-         ORDER BY published_at DESC, created_at DESC
-         LIMIT ?`,
-        [limit]
-      );
-    }
-  }
-  return rows;
+  return (await readNewsRecords()).slice(0, limit);
 }
 
 async function listNews(_request, response) {
-  const rows = await loadPublishedNewsRows(500);
-  sendJson(response, 200, { news: rows.map(publicNewsRow) });
+  sendJson(response, 200, { news: await loadPublishedNewsRows(500) });
+}
+
+async function listAdminNews(request, response) {
+  if (!await requireAdmin(request, response)) return;
+  sendJson(response, 200, { news: await readNewsRecords(true) });
+}
+
+async function getPublicNews(_request, response, id) {
+  const record = (await loadPublishedNewsRows(Infinity)).find((item) => item.id === id);
+  if (!record) {
+    sendJson(response, 404, { error: 'Aktualita není veřejně dostupná.' });
+    return;
+  }
+  sendJson(response, 200, { news: record });
+}
+
+async function listContentRevisions(request, response, url) {
+  if (!await requireAdmin(request, response)) return;
+  const revisions = await listRevisions(url.searchParams.get('entityType'), url.searchParams.get('entityId'));
+  sendJson(response, 200, { revisions });
+}
+
+async function restoreContentRevision(request, response, id) {
+  const admin = await requireAdmin(request, response);
+  if (!admin) return;
+  const body = await readContentBody(request);
+  const restored = await restoreRevision(id, body, admin, { slugify: slugifyPathSegment, fallbackRecords: builtInNewsSitemapRows });
+  if (restored.entityType === 'news') restored.record = publicNewsRow(restored.record);
+  sendJson(response, 200, restored);
 }
 
 let newsShellCache = { origin: '', html: '', expiresAt: 0 };
@@ -1445,20 +1720,14 @@ async function newsSeoPage(request, response, url) {
     return;
   }
 
-  let databaseRows = [];
-  try {
-    databaseRows = await loadPublishedNewsRows(5000);
-  } catch (error) {
-    if (!isTransientDatabaseError(error)) throw error;
-    console.warn('[seo] Published news database is temporarily unavailable; serving built-in article fallbacks.');
-  }
+  const databaseRows = await loadPublishedNewsRows(5000);
   const itemByPath = new Map();
-  [...builtInNewsSitemapRows, ...databaseRows]
+  databaseRows
     .map(publicNewsRow)
     .forEach((item) => itemByPath.set(newsPublicPath(item), item));
   const items = Array.from(itemByPath.values())
     .filter((item) => !legacyNewsRedirects.has(newsPublicPath(item)))
-    .sort((left, right) => String(right.date).localeCompare(String(left.date)));
+    .sort((left, right) => String(right.publishAt || right.date).localeCompare(String(left.publishAt || left.date)));
   const shell = await loadNewsShell(request);
   if (!suffix) {
     const newsItems = items.filter((item) => item.tag !== secondChanceStoryTag);
@@ -1471,7 +1740,8 @@ async function newsSeoPage(request, response, url) {
         description: 'Novinky, veřejné zprávy a průběžné informace z oficiálního projektu RESTART Integrace.',
         snapshot: renderNewsIndexSnapshot(newsItems),
         isArchive: true
-      })
+      }),
+      { 'cache-control': 'no-store' }
     );
     return;
   }
@@ -1491,7 +1761,8 @@ async function newsSeoPage(request, response, url) {
         snapshot: renderNewsArticleSnapshot(item),
         item,
         isArchive: false
-      })
+      }),
+      { 'cache-control': 'no-store' }
     );
     return;
   }
@@ -1517,7 +1788,8 @@ async function newsSeoPage(request, response, url) {
           description,
           snapshot: renderNewsArchiveSnapshot(tag, archiveItems),
           isArchive: true
-        })
+        }),
+        { 'cache-control': 'no-store' }
       );
       return;
     }
@@ -1533,43 +1805,19 @@ async function newsSeoPage(request, response, url) {
       snapshot: `<main class="seo-route-snapshot"><header><h1>Aktualita nebyla nalezena</h1><p>Požadovaný příspěvek není veřejně dostupný.</p></header><nav><a href="/aktuality">Zpět na aktuality</a></nav></main>`,
       isArchive: true
     }),
-    { 'x-robots-tag': 'noindex, follow' }
+    { 'cache-control': 'no-store', 'x-robots-tag': 'noindex, follow' }
   );
 }
 
 async function newsSitemap(_request, response) {
-  let rows = [];
-  try {
-    rows = await query(
-      `SELECT id, title, slug, tag, image_url,
-              DATE_FORMAT(published_at, '%Y-%m-%d') AS date,
-              DATE_FORMAT(GREATEST(published_at, updated_at), '%Y-%m-%d') AS lastmod
-       FROM news
-       WHERE status = 'published'
-       ORDER BY published_at DESC, created_at DESC
-       LIMIT 5000`
-    );
-  } catch (error) {
-    if (isUnknownColumnError(error)) {
-      rows = await query(
-        `SELECT id, title, tag, DATE_FORMAT(published_at, '%Y-%m-%d') AS date
-         FROM news
-         WHERE status = 'published'
-         ORDER BY published_at DESC, created_at DESC
-         LIMIT 5000`
-      );
-    } else if (isTransientDatabaseError(error)) {
-      console.warn('[seo] Published news database is temporarily unavailable; serving the built-in sitemap.');
-    } else {
-      throw error;
-    }
-  }
-
+  const rows = (await loadPublishedNewsRows(5000)).map((record) => ({
+    ...record, lastmod: (record.updatedAt || record.publishAt || record.date).slice(0, 10)
+  }));
   const itemByPath = new Map();
-  [...builtInNewsSitemapRows, ...rows].map(publicNewsRow).forEach((item) => itemByPath.set(newsPublicPath(item), item));
+  rows.map(publicNewsRow).forEach((item) => itemByPath.set(newsPublicPath(item), item));
   const items = Array.from(itemByPath.values())
     .filter((item) => !legacyNewsRedirects.has(newsPublicPath(item)))
-    .sort((a, b) => String(b.date).localeCompare(String(a.date)));
+    .sort((a, b) => String(b.publishAt || b.date).localeCompare(String(a.publishAt || a.date)));
   const tagEntries = new Map();
   for (const item of items) {
     if (item.tag === secondChanceStoryTag) continue;
@@ -1602,120 +1850,32 @@ ${urls
   .join('\n')}
 </urlset>
 `;
-  sendXml(response, 200, xml);
+  sendXml(response, 200, xml, { 'cache-control': 'no-store' });
 }
 
-async function saveNews(request, response) {
-  const user = await currentUser(request);
-  if (!user || user.role !== 'admin') {
-    sendJson(response, 403, { error: 'Admin access required.' });
-    return;
-  }
-  const body = await readBody(request);
-  const missing = requireFields(body, ['title', 'excerpt']);
-  if (missing) {
-    sendJson(response, 400, { error: missing });
-    return;
-  }
-  const id = body.id || randomId();
-  const date = String(body.date || '').trim() || new Date().toISOString().slice(0, 10);
-  const tag = String(body.tag || '').trim() || null;
-  const imageUrl = String(body.imageUrl || '').trim() || null;
-  const slug = await uniqueNewsSlug(body.slug, body.title, id);
-  try {
-    await query(
-      `INSERT INTO news (id, title, slug, tag, image_url, excerpt, body, published_at, status, author_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'published', ?)
-       ON DUPLICATE KEY UPDATE
-         title = VALUES(title),
-         slug = VALUES(slug),
-         tag = VALUES(tag),
-         image_url = VALUES(image_url),
-         excerpt = VALUES(excerpt),
-         body = VALUES(body),
-         published_at = VALUES(published_at),
-         status = 'published',
-         author_id = VALUES(author_id)`,
-      [id, body.title.trim(), slug, tag, imageUrl, body.excerpt.trim(), body.body || null, `${date} 00:00:00`, user.id]
-    );
-  } catch (error) {
-    if (!isUnknownColumnError(error)) throw error;
-    try {
-      await query(
-        `INSERT INTO news (id, title, tag, image_url, excerpt, body, published_at, status, author_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 'published', ?)
-         ON DUPLICATE KEY UPDATE
-           title = VALUES(title),
-           tag = VALUES(tag),
-           image_url = VALUES(image_url),
-           excerpt = VALUES(excerpt),
-           body = VALUES(body),
-           published_at = VALUES(published_at),
-           status = 'published',
-           author_id = VALUES(author_id)`,
-        [id, body.title.trim(), tag, imageUrl, body.excerpt.trim(), body.body || null, `${date} 00:00:00`, user.id]
-      );
-    } catch (legacyError) {
-      if (!isUnknownColumnError(legacyError)) throw legacyError;
-      await query(
-        `INSERT INTO news (id, title, excerpt, body, published_at, status, author_id)
-         VALUES (?, ?, ?, ?, ?, 'published', ?)
-         ON DUPLICATE KEY UPDATE
-           title = VALUES(title),
-           excerpt = VALUES(excerpt),
-           body = VALUES(body),
-           published_at = VALUES(published_at),
-           status = 'published',
-           author_id = VALUES(author_id)`,
-        [id, body.title.trim(), body.excerpt.trim(), body.body || null, `${date} 00:00:00`, user.id]
-      );
-    }
-  }
-  let rows;
-  try {
-    rows = await query(
-      `SELECT id, title, slug, tag, image_url, DATE_FORMAT(published_at, '%Y-%m-%d') AS date, excerpt, body
-       FROM news
-       WHERE id = ?
-       LIMIT 1`,
-      [id]
-    );
-  } catch (error) {
-    if (!isUnknownColumnError(error)) throw error;
-    try {
-      rows = await query(
-        `SELECT id, title, tag, image_url, DATE_FORMAT(published_at, '%Y-%m-%d') AS date, excerpt, body
-         FROM news
-         WHERE id = ?
-         LIMIT 1`,
-        [id]
-      );
-    } catch (legacyError) {
-      if (!isUnknownColumnError(legacyError)) throw legacyError;
-      rows = await query(
-        `SELECT id, title, DATE_FORMAT(published_at, '%Y-%m-%d') AS date, excerpt, body
-         FROM news
-         WHERE id = ?
-         LIMIT 1`,
-        [id]
-      );
-    }
-  }
-  sendJson(response, 200, { news: publicNewsRow(rows[0]) });
+async function saveNews(request, response, requestedId) {
+  const admin = await requireAdmin(request, response);
+  if (!admin) return;
+  const body = await readContentBody(request);
+  if (requestedId && body.id && body.id !== requestedId) throw contentError(400, 'ID aktuality neodpovídá adrese požadavku.');
+  if (requestedId) body.id = requestedId;
+  const fallback = builtInNewsSitemapRows.find((item) => item.id === body.id);
+  const record = await saveContent('news', body, admin, {
+    fallbackRecord: fallback ? fallbackNewsRecord(fallback) : null,
+    fallbackRecords: builtInNewsSitemapRows,
+    slugify: slugifyPathSegment
+  });
+  newsShellCache.expiresAt = 0;
+  sendJson(response, 200, { news: publicNewsRow(record) });
 }
 
 async function deleteNews(request, response, newsId) {
-  const user = await currentUser(request);
-  if (!user || user.role !== 'admin') {
-    sendJson(response, 403, { error: 'Admin access required.' });
-    return;
-  }
-  const existing = await query('SELECT id FROM news WHERE id = ? LIMIT 1', [newsId]);
-  if (existing.length === 0) {
-    sendJson(response, 404, { error: 'News item not found.' });
-    return;
-  }
-  await query('DELETE FROM news WHERE id = ?', [newsId]);
+  const admin = await requireAdmin(request, response);
+  if (!admin) return;
+  const expected = await readContentBody(request);
+  const fallback = builtInNewsSitemapRows.find((item) => item.id === newsId);
+  await deleteNewsContent(newsId, admin, expected, fallback ? fallbackNewsRecord(fallback) : null);
+  newsShellCache.expiresAt = 0;
   sendJson(response, 200, { ok: true, id: newsId });
 }
 
@@ -1737,12 +1897,18 @@ function publicComment(row, user) {
 }
 
 async function findPublishedNewsForInteraction(newsId) {
-  const selectNews = () => query('SELECT id, title FROM news WHERE id = ? AND status = ? LIMIT 1', [newsId, 'published']);
-  let rows = await selectNews();
-  if (rows.length > 0) return rows;
+  const selectNews = async () => {
+    const row = await contentRow('news', newsId);
+    const record = publishedNewsRecord(row);
+    return record ? [{ id: record.id, title: record.title }] : [];
+  };
+  const existingRow = await contentRow('news', newsId);
+  const existingPublic = publishedNewsRecord(existingRow);
+  let rows = existingPublic ? [{ id: existingPublic.id, title: existingPublic.title }] : [];
+  if (existingRow) return rows;
 
   const builtInItem = builtInNewsSitemapRows.find((item) => item.id === newsId);
-  if (!builtInItem) return rows;
+  if (!builtInItem || Date.parse(`${builtInItem.date}T00:00:00.000Z`) > Date.now()) return rows;
 
   const slug = slugifyPathSegment(builtInItem.slug || builtInItem.title || builtInItem.id);
   try {
@@ -1792,6 +1958,7 @@ async function findPublishedNewsForInteraction(newsId) {
 
 async function listNewsDiscussion(request, response) {
   const user = await currentUser(request);
+  const publicNewsIds = new Set((await loadPublishedNewsRows(Infinity)).map((item) => item.id));
   const likeRows = await query(
     `SELECT
        news_id AS newsId,
@@ -1815,16 +1982,16 @@ async function listNewsDiscussion(request, response) {
      FROM news_comments comments
      JOIN users ON users.id = comments.author_id
      JOIN news ON news.id = comments.news_id
-     WHERE news.status = 'published'
+     WHERE news.deleted_at IS NULL AND ((news.status IN ('published', 'scheduled') AND news.published_at <= UTC_TIMESTAMP(3)) OR news.published_content IS NOT NULL)
      ORDER BY comments.created_at ASC`
   );
   sendJson(response, 200, {
-    likes: likeRows.map((row) => ({
+    likes: likeRows.filter((row) => publicNewsIds.has(row.newsId)).map((row) => ({
       newsId: row.newsId,
       count: Number(row.count || 0),
       likedByMe: Boolean(Number(row.likedByMe || 0))
     })),
-    comments: commentRows.map((row) => publicComment(row, user))
+    comments: commentRows.filter((row) => publicNewsIds.has(row.newsId)).map((row) => publicComment(row, user))
   });
 }
 
@@ -2001,35 +2168,6 @@ async function deleteNewsComment(request, response, commentId) {
   sendJson(response, 200, { ok: true, id: commentId });
 }
 
-function publicSlide(row) {
-  return {
-    id: row.id,
-    title: row.title,
-    subtitle: row.subtitle,
-    imageUrl: row.imageUrl,
-    ctaLabel: row.ctaLabel || '',
-    ctaHref: row.ctaHref || '',
-    sortOrder: Number(row.sortOrder || 0),
-    isActive: Boolean(row.isActive)
-  };
-}
-
-function homepageContentRow(row) {
-  return {
-    id: row.id,
-    contentType: row.contentType,
-    label: row.label || '',
-    title: row.title,
-    body: row.body,
-    imageUrl: row.imageUrl || '',
-    ctaLabel: row.ctaLabel || '',
-    ctaHref: row.ctaHref || '',
-    sortOrder: Number(row.sortOrder) || 0,
-    isActive: Boolean(row.isActive),
-    updatedAt: row.updatedAt
-  };
-}
-
 const institutionalCareLabelMap = {
   yes: 'Ano - dětský domov / ústavní péče',
   no: 'Ne',
@@ -2112,166 +2250,38 @@ async function publicJailbreakBackgroundStats(_request, response) {
   }
 }
 
-async function listSlides(_request, response) {
-  const rows = await query(
-    `SELECT
-       id,
-       title,
-       subtitle,
-       image_url AS imageUrl,
-       cta_label AS ctaLabel,
-       cta_href AS ctaHref,
-       sort_order AS sortOrder,
-       is_active AS isActive
-     FROM home_slides
-     WHERE is_active = 1
-     ORDER BY sort_order ASC, created_at ASC
-     LIMIT 40`
-  );
-  sendJson(response, 200, { slides: rows.map(publicSlide) });
+async function listSlides(request, response) {
+  const user = await currentUser(request);
+  const canViewInactive = user && ['admin', 'editor'].includes(user.role);
+  const records = (await contentRows('slide')).map((row) => contentRecord('slide', row))
+    .filter((record) => canViewInactive || record.isActive)
+    .sort((left, right) => left.sortOrder - right.sortOrder || String(left.createdAt).localeCompare(String(right.createdAt)));
+  sendJson(response, 200, { slides: canViewInactive ? records : records.slice(0, 40) });
 }
 
 async function saveSlide(request, response) {
-  const user = await currentUser(request);
-  if (!user || user.role !== 'admin') {
-    sendJson(response, 403, { error: 'Admin access required.' });
-    return;
-  }
-  const body = await readBody(request);
-  const missing = requireFields(body, ['title', 'subtitle', 'imageUrl']);
-  if (missing) {
-    sendJson(response, 400, { error: missing });
-    return;
-  }
-  const id = body.id || randomId();
-  const sortOrder = Number.isFinite(Number(body.sortOrder)) ? Number(body.sortOrder) : 0;
-  const isActive = body.isActive === false ? 0 : 1;
-  await query(
-    `INSERT INTO home_slides (id, title, subtitle, image_url, cta_label, cta_href, sort_order, is_active)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-     ON DUPLICATE KEY UPDATE
-       title = VALUES(title),
-       subtitle = VALUES(subtitle),
-       image_url = VALUES(image_url),
-       cta_label = VALUES(cta_label),
-       cta_href = VALUES(cta_href),
-       sort_order = VALUES(sort_order),
-       is_active = VALUES(is_active)`,
-    [
-      id,
-      body.title.trim(),
-      body.subtitle.trim(),
-      body.imageUrl.trim(),
-      String(body.ctaLabel || '').trim(),
-      String(body.ctaHref || '').trim(),
-      sortOrder,
-      isActive
-    ]
-  );
-  const rows = await query(
-    `SELECT
-       id,
-       title,
-       subtitle,
-       image_url AS imageUrl,
-       cta_label AS ctaLabel,
-       cta_href AS ctaHref,
-       sort_order AS sortOrder,
-       is_active AS isActive
-     FROM home_slides
-     WHERE id = ?
-     LIMIT 1`,
-    [id]
-  );
-  sendJson(response, 200, { slide: publicSlide(rows[0]) });
+  const admin = await requireAdmin(request, response);
+  if (!admin) return;
+  const body = await readContentBody(request);
+  const record = await saveContent('slide', body, admin);
+  sendJson(response, 200, { slide: record });
 }
 
 async function listHomepageContent(request, response) {
   const user = await currentUser(request);
-  const canViewDrafts = user && ['admin', 'editor'].includes(user.role);
-  const rows = await query(
-    `SELECT
-       id,
-       content_type AS contentType,
-       label,
-       title,
-       body,
-       image_url AS imageUrl,
-       cta_label AS ctaLabel,
-       cta_href AS ctaHref,
-       sort_order AS sortOrder,
-       is_active AS isActive,
-       updated_at AS updatedAt
-     FROM homepage_content
-     ${canViewDrafts ? '' : 'WHERE is_active = 1'}
-     ORDER BY content_type ASC, sort_order ASC, created_at ASC
-     LIMIT 200`
-  );
-  sendJson(response, 200, { items: rows.map(homepageContentRow) });
+  const canViewInactive = user && ['admin', 'editor'].includes(user.role);
+  const items = (await contentRows('homepage')).map((row) => contentRecord('homepage', row))
+    .filter((record) => canViewInactive || record.isActive || ['section', 'config'].includes(record.contentType))
+    .sort((left, right) => left.contentType.localeCompare(right.contentType) || left.sortOrder - right.sortOrder || String(left.createdAt).localeCompare(String(right.createdAt)));
+  sendJson(response, 200, { items });
 }
 
 async function saveHomepageContent(request, response) {
   const admin = await requireAdmin(request, response);
   if (!admin) return;
-  const body = await readBody(request);
-  const missing = requireFields(body, ['id', 'title', 'body']);
-  if (missing) {
-    sendJson(response, 400, { error: missing });
-    return;
-  }
-  const contentType = ['section', 'gallery'].includes(body.contentType) ? body.contentType : 'section';
-  if (contentType === 'gallery' && !String(body.imageUrl || '').trim()) {
-    sendJson(response, 400, { error: 'imageUrl is required for gallery items.' });
-    return;
-  }
-  const sortOrder = Number.isFinite(Number(body.sortOrder)) ? Number(body.sortOrder) : 0;
-  const isActive = body.isActive === false ? 0 : 1;
-  await query(
-    `INSERT INTO homepage_content
-       (id, content_type, label, title, body, image_url, cta_label, cta_href, sort_order, is_active)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-     ON DUPLICATE KEY UPDATE
-       content_type = VALUES(content_type),
-       label = VALUES(label),
-       title = VALUES(title),
-       body = VALUES(body),
-       image_url = VALUES(image_url),
-       cta_label = VALUES(cta_label),
-       cta_href = VALUES(cta_href),
-       sort_order = VALUES(sort_order),
-       is_active = VALUES(is_active)`,
-    [
-      String(body.id).trim().slice(0, 120),
-      contentType,
-      String(body.label || '').trim(),
-      String(body.title).trim(),
-      String(body.body).trim(),
-      String(body.imageUrl || '').trim(),
-      String(body.ctaLabel || '').trim(),
-      String(body.ctaHref || '').trim(),
-      sortOrder,
-      isActive
-    ]
-  );
-  const rows = await query(
-    `SELECT
-       id,
-       content_type AS contentType,
-       label,
-       title,
-       body,
-       image_url AS imageUrl,
-       cta_label AS ctaLabel,
-       cta_href AS ctaHref,
-       sort_order AS sortOrder,
-       is_active AS isActive,
-       updated_at AS updatedAt
-     FROM homepage_content
-     WHERE id = ?
-     LIMIT 1`,
-    [String(body.id).trim().slice(0, 120)]
-  );
-  sendJson(response, 200, { item: homepageContentRow(rows[0]) });
+  const body = await readContentBody(request);
+  const record = await saveContent('homepage', body, admin);
+  sendJson(response, 200, { item: record });
 }
 
 async function listClients(request, response) {
@@ -4180,6 +4190,9 @@ async function createApp(request, response) {
       sendJson(response, 200, { ok: true });
       return;
     }
+    if (request.method === 'GET' && url.pathname === '/api/site-settings') return await getSiteSettings(request, response);
+    if (request.method === 'GET' && url.pathname === '/api/admin/site-settings') return await getAdminSiteSettings(request, response);
+    if (request.method === 'PATCH' && url.pathname === '/api/admin/site-settings') return await updateSiteSettings(request, response);
     if (request.method === 'GET' && url.pathname === '/api/health/db') {
       const rows = await query('SELECT DATABASE() AS databaseName, CURRENT_USER() AS currentUser');
       sendJson(response, 200, {
@@ -4191,6 +4204,7 @@ async function createApp(request, response) {
     }
     if (request.method === 'GET' && url.pathname === '/api/auth/google/start') return await startGoogleLogin(request, response, url);
     if (request.method === 'GET' && url.pathname === '/api/auth/google/callback') return await finishGoogleLogin(request, response, url);
+    if (url.pathname.startsWith('/api/auth/mfa/')) return await handleMfa(request, response, url);
     if (request.method === 'POST' && url.pathname === '/api/auth/register') return await registerClient(request, response);
     if (request.method === 'POST' && url.pathname === '/api/auth/login') return await login(request, response);
     if (request.method === 'GET' && url.pathname === '/api/auth/me') return await me(request, response);
@@ -4200,13 +4214,21 @@ async function createApp(request, response) {
     if (request.method === 'GET' && url.pathname === '/api/applications/me') return await listMyProjectApplications(request, response);
     if (request.method === 'POST' && url.pathname === '/api/applications') return await submitProjectApplication(request, response);
     if (request.method === 'POST' && url.pathname === '/api/material-offers') return await submitMaterialOffer(request, response);
+    if (request.method === 'GET' && url.pathname === '/api/public/registration-stats') return await publicRegistrationStats(request, response);
+    if (request.method === 'GET' && url.pathname === '/api/public/client-stats') return await publicClientStats(request, response);
     if (request.method === 'GET' && url.pathname === '/api/public/jailbreak-background-stats') return await publicJailbreakBackgroundStats(request, response);
     if (request.method === 'GET' && url.pathname === '/api/sitemap/news.xml') return await newsSitemap(request, response);
     if (request.method === 'GET' && url.pathname === '/api/seo/news-page') return await newsSeoPage(request, response, url);
+    if (request.method === 'GET' && url.pathname === '/api/admin/news') return await listAdminNews(request, response);
+    if (request.method === 'GET' && url.pathname === '/api/admin/revisions') return await listContentRevisions(request, response, url);
+    const revisionRestoreMatch = url.pathname.match(/^\/api\/admin\/revisions\/([^/]+)\/restore$/);
+    if (request.method === 'POST' && revisionRestoreMatch) return await restoreContentRevision(request, response, decodeURIComponent(revisionRestoreMatch[1]));
     if (request.method === 'GET' && url.pathname === '/api/news') return await listNews(request, response);
     if (request.method === 'POST' && url.pathname === '/api/news') return await saveNews(request, response);
     if (request.method === 'GET' && url.pathname === '/api/news/discussion') return await listNewsDiscussion(request, response);
     const newsItemMatch = url.pathname.match(/^\/api\/news\/([^/]+)$/);
+    if (request.method === 'GET' && newsItemMatch) return await getPublicNews(request, response, decodeURIComponent(newsItemMatch[1]));
+    if (request.method === 'PUT' && newsItemMatch) return await saveNews(request, response, decodeURIComponent(newsItemMatch[1]));
     if (request.method === 'DELETE' && newsItemMatch) return await deleteNews(request, response, newsItemMatch[1]);
     const newsLikeMatch = url.pathname.match(/^\/api\/news\/([^/]+)\/like$/);
     if (request.method === 'POST' && newsLikeMatch) return await toggleNewsLike(request, response, newsLikeMatch[1]);
@@ -4258,7 +4280,10 @@ async function createApp(request, response) {
     if (request.method === 'DELETE' && notificationDeleteMatch) return await deleteNotification(request, response, notificationDeleteMatch[1]);
     sendJson(response, 404, { error: 'Not found.' });
   } catch (error) {
-    sendJson(response, 500, { error: error.message || 'Server error.' });
+    sendJson(response, error.status || 500, {
+      error: error.message || 'Server error.',
+      ...(error.code === 'CONTENT_CONFLICT' ? { code: error.code, current: error.current ?? null } : {})
+    });
   }
 }
 

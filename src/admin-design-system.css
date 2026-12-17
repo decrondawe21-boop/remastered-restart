@@ -1,0 +1,210 @@
+.admin-design-system {
+  max-width: 1280px;
+  padding-bottom: 8px;
+}
+
+.design-library-hero {
+  padding: clamp(24px, 4vw, 40px);
+  border-radius: var(--ri-radius);
+  background: var(--ri-gradient-forest);
+  color: #fff;
+}
+
+.design-library-eyebrow {
+  color: var(--ri-gold-light);
+  font-size: 11px !important;
+  font-weight: 600;
+  letter-spacing: .08em !important;
+  text-transform: uppercase;
+}
+
+.design-library-hero h2 {
+  margin: 0;
+  color: inherit;
+  font-size: clamp(26px, 2.6vw, 36px) !important;
+}
+
+.design-library-hero p {
+  max-width: 640px;
+  margin: 0;
+  color: #e3eee7;
+}
+
+.design-library-hero-icon {
+  flex-shrink: 0;
+  color: var(--ri-gold-light);
+}
+
+.design-library-hero .design-library-gold {
+  align-self: flex-start;
+  margin-top: 8px;
+  border-color: transparent;
+  background: var(--ri-gradient-gold);
+  color: var(--ri-forest);
+}
+
+.design-library-links {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  gap: 12px;
+}
+
+.design-library-link {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: var(--ri-radius);
+  background: var(--surface);
+  color: var(--text);
+  text-decoration: none;
+  transition: border-color .15s, box-shadow .15s;
+}
+
+.design-library-link:hover {
+  border-color: var(--green);
+  box-shadow: var(--shadow);
+}
+
+.design-library-link > span {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  color: var(--green-dark);
+}
+
+.design-library-link p {
+  margin: 10px 0 0;
+  color: var(--muted);
+  font-size: 12px !important;
+  line-height: 1.65;
+}
+
+.design-library-palette {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(115px, 1fr));
+  gap: 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.design-library-palette li {
+  min-width: 0;
+}
+
+.design-library-palette strong {
+  display: block;
+  margin-top: 8px;
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.design-library-swatch {
+  display: block;
+  width: 100%;
+  height: 64px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.design-swatch-primary { background: var(--ri-primary); }
+.design-swatch-forest { background: var(--ri-forest); }
+.design-swatch-gold { background: var(--ri-gold); }
+.design-swatch-secondary { background: var(--ri-secondary); }
+.design-swatch-accent { background: var(--ri-accent); }
+.design-swatch-background { background: var(--ri-background); }
+
+.design-library-type {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--muted);
+}
+
+.design-library-type span {
+  color: var(--text);
+  font-size: 32px !important;
+  font-weight: 600;
+  letter-spacing: -.05em !important;
+}
+
+.design-library-select {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: var(--muted);
+}
+
+.design-library-preview iframe {
+  display: block;
+  width: 100%;
+  height: 760px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.design-library-link:focus-visible,
+.admin-design-system .button:focus-visible {
+  outline: 3px solid var(--ri-primary);
+  outline-offset: 3px;
+}
+
+.design-component-library {
+  min-width: 0;
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: var(--ri-radius);
+  background: var(--surface);
+}
+
+.design-component-library h3,
+.design-component-library .form-help {
+  margin: 0;
+}
+
+.design-component-library > div > div > h3 {
+  font-size: 15px !important;
+}
+
+.design-component-library .form-help {
+  color: var(--muted);
+  font-size: 12px !important;
+  line-height: 1.65;
+}
+
+.design-component-library select {
+  min-width: 0;
+  max-width: 100%;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text);
+}
+
+.design-component-preview {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--ri-radius);
+}
+
+.design-component-code pre {
+  max-width: 100%;
+  max-height: 560px;
+  overflow: auto;
+  margin: 0;
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg-soft);
+  color: var(--text);
+  font: 12px/1.8 ui-monospace, Consolas, monospace;
+  white-space: pre;
+  user-select: text;
+}

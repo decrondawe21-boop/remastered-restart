@@ -1,0 +1,47 @@
+.admin-gallery-batch {
+  display: grid;
+  min-width: 0;
+  gap: 16px;
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface, #fff);
+  font-family: 'Poppins', ui-sans-serif, system-ui, sans-serif;
+}
+
+.admin-gallery-batch h3 { margin: 0; font-size: 17px !important; font-weight: 600 !important; line-height: 1.4 !important; }
+.admin-gallery-batch p { margin: 0; font-size: 12px !important; line-height: 1.6; }
+.admin-gallery-batch-help { color: var(--muted); }
+.admin-gallery-batch-upload,
+.admin-gallery-batch-selection { display: grid; min-width: 0; gap: 12px; padding: 14px; border: 1px solid var(--line); border-radius: 10px; }
+.admin-gallery-batch label { display: grid; min-width: 0; gap: 6px; font-size: 11px !important; }
+.admin-gallery-batch input:not([type='checkbox']),
+.admin-gallery-batch select { width: 100%; min-width: 0; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface, #fff); color: var(--text); font: inherit; font-size: 12px !important; }
+.admin-gallery-batch input[type='checkbox'] { width: 16px; height: 16px; margin: 0; accent-color: var(--green); }
+.admin-gallery-batch .button { min-height: 36px; gap: 5px; padding: 8px 10px; border-radius: 9px; font-size: 11px !important; line-height: 1.4; }
+.admin-gallery-batch-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.admin-gallery-batch-list-toolbar { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; justify-content: space-between; }
+.admin-gallery-batch-list-toolbar > label { display: flex; gap: 8px; align-items: center; }
+.admin-gallery-batch-list-toolbar select { width: auto; }
+.admin-gallery-upload-queue { display: grid; gap: 8px; max-height: 240px; margin: 0; padding: 0; overflow: auto; list-style: none; }
+.admin-gallery-upload-queue li { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; padding: 8px; border-bottom: 1px solid var(--line); font-size: 11px; overflow-wrap: anywhere; }
+.admin-gallery-upload-queue li > span { flex: 1 1 180px; }
+.admin-gallery-upload-queue strong { font-size: 10px !important; font-weight: 500; color: var(--muted); }
+.admin-gallery-upload-queue small { flex-basis: 100%; color: var(--ri-destructive, #a82c29); }
+.admin-gallery-upload-queue [data-status='done'] strong { color: var(--green-dark); }
+.admin-gallery-batch-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 0; padding: 0; list-style: none; }
+.admin-gallery-batch-list > li { display: grid; min-width: 0; gap: 10px; align-content: start; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface, #fff); }
+.admin-gallery-batch-list > li[draggable='true'] { cursor: grab; }
+.admin-gallery-batch-item-head { display: flex; gap: 8px; align-items: start; justify-content: space-between; }
+.admin-gallery-batch-item-head > label { display: flex; gap: 8px; align-items: start; overflow-wrap: anywhere; }
+.admin-gallery-batch-item-head svg,
+.admin-gallery-batch-item-head input { flex-shrink: 0; }
+.admin-gallery-batch-list img { display: block; width: 100%; height: 130px; border-radius: 8px; object-fit: cover; }
+.admin-gallery-batch .admin-gallery-batch-warning { color: var(--ri-destructive, #a82c29); font-size: 11px !important; }
+.admin-gallery-batch-pagination { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; font-size: 11px; }
+.admin-gallery-batch .admin-gallery-batch-feedback { min-height: 20px; color: var(--green-dark); }
+.admin-gallery-batch-errors { max-height: 240px; overflow: auto; padding: 12px; border: 1px solid var(--line); border-radius: 10px; color: var(--ri-destructive, #a82c29); font-size: 11px; line-height: 1.6; overflow-wrap: anywhere; }
+.admin-gallery-batch-errors > strong { font-size: 12px !important; }
+.admin-gallery-batch-errors ul { margin: 8px 0 0; padding-left: 18px; }
+.admin-gallery-batch :is(button, input, select):focus-visible { outline: 2px solid var(--green); outline-offset: 3px; }
+@media (max-width: 640px) { .admin-gallery-batch { padding: 14px; } .admin-gallery-batch-list { grid-template-columns: minmax(0, 1fr); } }

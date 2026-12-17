@@ -34,11 +34,16 @@ function sign(value) {
   return crypto.createHmac('sha256', getAuthSecret()).update(value).digest('base64url');
 }
 
-function createSessionToken(user) {
+function createSessionToken(user, authentication = {}) {
+  const now = Math.floor(Date.now() / 1000);
   const payload = {
     id: user.id,
     role: user.role,
-    exp: Math.floor(Date.now() / 1000) + oneDay * 7
+    iat: now,
+    authAt: authentication.authAt || now,
+    sv: Number(authentication.version || 0),
+    mfa: authentication.mfa === true,
+    exp: now + oneDay * 7
   };
   const encoded = Buffer.from(JSON.stringify(payload)).toString('base64url');
   return `${encoded}.${sign(encoded)}`;
@@ -46,8 +51,13 @@ function createSessionToken(user) {
 
 function readSessionToken(token) {
   if (!token || !token.includes('.')) return null;
-  const [encoded, signature] = token.split('.');
-  if (!encoded || !signature || sign(encoded) !== signature) return null;
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [encoded, signature] = parts;
+  if (!encoded || !signature) return null;
+  const expected = Buffer.from(sign(encoded));
+  const actual = Buffer.from(signature);
+  if (actual.length !== expected.length || !crypto.timingSafeEqual(actual, expected)) return null;
   try {
     const payload = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8'));
     if (!payload.exp || payload.exp < Math.floor(Date.now() / 1000)) return null;
@@ -71,7 +81,7 @@ function parseCookies(header = '') {
 }
 
 function secureCookieEnabled() {
-  const secure = process.env.COOKIE_SECURE === '1' || (process.env.NODE_ENV === 'production' && process.env.COOKIE_SECURE !== '0');
+  const secure = process.env.VERCEL_ENV === 'production' || process.env.COOKIE_SECURE === '1' || (process.env.NODE_ENV === 'production' && process.env.COOKIE_SECURE !== '0');
   return secure;
 }
 
@@ -103,6 +113,8 @@ function clearOAuthStateCookie() {
 }
 
 module.exports = {
+  buildCookie,
+  getAuthSecret,
   clearOAuthStateCookie,
   clearSessionCookie,
   createSessionToken,

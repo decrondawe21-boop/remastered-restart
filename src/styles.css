@@ -1845,6 +1845,14 @@ h3 {
   font-weight: var(--weight-regular);
 }
 
+.stats-band .client-stat small {
+  display: block;
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 0.75rem;
+  line-height: 1.5;
+}
+
 .green-band {
   display: flex;
   gap: 24px;
@@ -8316,15 +8324,20 @@ body:has(.transparency-intro)::after {
 .news-admin-list {
   display: grid;
   gap: 10px;
-  max-height: 650px;
   overflow: auto;
+}
+
+.admin-list-pagination .pagination-numbers {
+  min-width: 0;
+  flex-wrap: wrap;
+  justify-content: center;
 }
 
 .news-admin-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 10px;
-  align-items: center;
+  align-items: start;
   padding: 12px;
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -8338,13 +8351,47 @@ body:has(.transparency-intro)::after {
 }
 
 .news-admin-main {
-  display: grid;
-  gap: 4px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  width: 100%;
+  padding: 0;
   border: 0;
   background: transparent;
   color: inherit;
+  font: inherit;
+  line-height: 1.5;
   text-align: left;
   cursor: pointer;
+}
+
+.news-admin-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.news-admin-meta .news-tag,
+.news-admin-meta .ui-badge {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  line-height: 1.4;
+}
+
+.news-admin-title,
+.news-admin-excerpt {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.news-admin-row > .news-row-actions {
+  align-self: start;
 }
 
 .news-admin-main time,
@@ -8353,7 +8400,7 @@ body:has(.transparency-intro)::after {
   font-size: 0.82rem;
 }
 
-.news-admin-main span {
+.news-admin-excerpt {
   color: var(--muted);
 }
 

@@ -491,7 +491,6 @@ export const supportPaths = [
 ];
 
 export const stats = [
-  { value: '127+', label: 'klientů v integračním procesu' },
   { value: '6', label: 'aktivních programů REST||ART' },
   { value: '78 %', label: 'úspěšnost stabilizace' }
 ];

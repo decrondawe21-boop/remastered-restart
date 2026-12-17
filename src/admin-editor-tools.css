@@ -1,0 +1,179 @@
+.admin-editor-draft,
+.admin-editor-revisions {
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid var(--ri-border, var(--line));
+  border-radius: 14px;
+  background: var(--surface, #fff);
+  color: var(--text);
+  font-family: 'Poppins', ui-sans-serif, system-ui, sans-serif;
+  font-size: 12px;
+}
+
+.news-editor-split {
+  max-height: 68dvh;
+}
+
+.news-editor-split label {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+}
+
+.news-editor-split .news-body-source {
+  width: 100%;
+  min-height: 320px;
+}
+
+.news-editor-split .admin-page-preview {
+  margin: 0;
+  box-shadow: none;
+}
+
+.admin-editor-draft p,
+.admin-editor-revisions p {
+  margin: 0;
+  font-size: 12px !important;
+  line-height: 1.6;
+}
+
+.admin-editor-draft-status,
+.admin-editor-draft-recovery > p {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+
+.admin-editor-draft svg,
+.admin-editor-revisions svg {
+  flex-shrink: 0;
+}
+
+.admin-editor-draft-status > svg,
+.admin-editor-draft-recovery > p > svg {
+  margin-top: 2px;
+  color: var(--green-dark);
+}
+
+.admin-editor-draft-recovery {
+  display: grid;
+  gap: 10px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.admin-editor-tools-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.admin-editor-draft .button,
+.admin-editor-revisions .button {
+  min-height: 36px;
+  gap: 6px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  font-size: 11px !important;
+  line-height: 1.4;
+}
+
+.admin-editor-draft .admin-editor-tools-error,
+.admin-editor-revisions .admin-editor-tools-error {
+  margin-top: 10px;
+  color: var(--ri-destructive, #a82c29);
+}
+
+.admin-editor-revisions h3 {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 0 0 12px;
+  font-size: 14px !important;
+  font-weight: 600 !important;
+  line-height: 1.4 !important;
+}
+
+.admin-editor-revisions > p {
+  margin-bottom: 12px;
+}
+
+.admin-editor-revision-list {
+  display: grid;
+  gap: 12px;
+  max-height: 580px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.admin-editor-revision-list > li {
+  display: grid;
+  min-width: 0;
+  gap: 10px;
+  justify-items: start;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.admin-editor-revision-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: center;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.admin-editor-revision-meta > strong {
+  color: var(--text);
+  font-size: 12px !important;
+}
+
+.admin-editor-revision-list details {
+  width: 100%;
+  min-width: 0;
+}
+
+.admin-editor-revision-list summary {
+  color: var(--green-dark);
+  cursor: pointer;
+}
+
+.admin-editor-revision-preview {
+  display: grid;
+  gap: 12px;
+  max-height: 360px;
+  margin: 12px 0 0;
+  padding: 12px;
+  overflow: auto;
+  border-radius: 8px;
+  background: var(--green-soft);
+}
+
+.admin-editor-revision-preview dt {
+  margin: 0 0 4px;
+  font-weight: 600;
+}
+
+.admin-editor-revision-preview dd {
+  margin: 0;
+}
+
+.admin-editor-revision-preview pre {
+  margin: 0;
+  font: inherit;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.admin-editor-revisions summary:focus-visible,
+.admin-editor-draft button:focus-visible,
+.admin-editor-revisions button:focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: 3px;
+}

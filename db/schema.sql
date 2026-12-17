@@ -1,3 +1,14 @@
+CREATE TABLE IF NOT EXISTS site_settings (
+  id TINYINT UNSIGNED NOT NULL PRIMARY KEY,
+  organization_name VARCHAR(180) NOT NULL,
+  seo_title VARCHAR(220) NOT NULL,
+  seo_description VARCHAR(500) NOT NULL,
+  contact_email VARCHAR(190) NOT NULL,
+  contact_phone VARCHAR(50) NOT NULL,
+  updated_by CHAR(36) NULL,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS users (
   id CHAR(36) PRIMARY KEY,
   role ENUM('admin', 'editor', 'applicant', 'client', 'volunteer', 'investor', 'patron', 'contributor', 'donor', 'user') NOT NULL,
@@ -142,17 +153,20 @@ CREATE TABLE IF NOT EXISTS form_submissions (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS news (
-  id CHAR(36) PRIMARY KEY,
+  id VARCHAR(120) PRIMARY KEY,
   title VARCHAR(220) NOT NULL,
   slug VARCHAR(220) NULL,
   tag VARCHAR(80) NULL,
   excerpt TEXT NOT NULL,
   body MEDIUMTEXT NULL,
-  published_at DATETIME NOT NULL,
-  status VARCHAR(40) NOT NULL DEFAULT 'published',
+  published_at DATETIME(3) NULL,
+  status VARCHAR(40) NOT NULL DEFAULT 'draft',
+  published_content MEDIUMTEXT NULL,
+  deleted_at DATETIME(3) NULL,
+  content_version BIGINT UNSIGNED NOT NULL DEFAULT 0,
   author_id CHAR(36) NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
   CONSTRAINT news_author_fk FOREIGN KEY (author_id) REFERENCES users (id) ON DELETE SET NULL,
   KEY news_status_published_idx (status, published_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -160,7 +174,13 @@ CREATE TABLE IF NOT EXISTS news (
 ALTER TABLE news
   ADD COLUMN IF NOT EXISTS tag VARCHAR(80) NULL AFTER title,
   ADD COLUMN IF NOT EXISTS image_url VARCHAR(500) NULL AFTER title,
-  ADD COLUMN IF NOT EXISTS slug VARCHAR(220) NULL AFTER title;
+  ADD COLUMN IF NOT EXISTS slug VARCHAR(220) NULL AFTER title,
+  ADD COLUMN IF NOT EXISTS published_content MEDIUMTEXT NULL,
+  ADD COLUMN IF NOT EXISTS deleted_at DATETIME(3) NULL,
+  ADD COLUMN IF NOT EXISTS content_version BIGINT UNSIGNED NOT NULL DEFAULT 0,
+  MODIFY published_at DATETIME(3) NULL DEFAULT NULL,
+  MODIFY status VARCHAR(40) NOT NULL DEFAULT 'draft',
+  MODIFY updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3);
 
 INSERT INTO news (id, title, tag, excerpt, body, published_at, status, author_id)
 VALUES (
@@ -174,15 +194,10 @@ VALUES (
   NULL
 )
 ON DUPLICATE KEY UPDATE
-  title = VALUES(title),
-  tag = VALUES(tag),
-  excerpt = VALUES(excerpt),
-  body = VALUES(body),
-  published_at = VALUES(published_at),
-  status = VALUES(status);
+  id = VALUES(id);
 
 CREATE TABLE IF NOT EXISTS news_likes (
-  news_id CHAR(36) NOT NULL,
+  news_id VARCHAR(120) NOT NULL,
   user_id CHAR(36) NOT NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (news_id, user_id),
@@ -193,7 +208,7 @@ CREATE TABLE IF NOT EXISTS news_likes (
 
 CREATE TABLE IF NOT EXISTS news_comments (
   id CHAR(36) PRIMARY KEY,
-  news_id CHAR(36) NOT NULL,
+  news_id VARCHAR(120) NOT NULL,
   parent_id CHAR(36) NULL,
   author_id CHAR(36) NOT NULL,
   body TEXT NOT NULL,
@@ -216,8 +231,9 @@ CREATE TABLE IF NOT EXISTS home_slides (
   cta_href VARCHAR(220) NULL,
   sort_order INT NOT NULL DEFAULT 0,
   is_active TINYINT(1) NOT NULL DEFAULT 1,
+  content_version BIGINT UNSIGNED NOT NULL DEFAULT 0,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
   KEY home_slides_active_order_idx (is_active, sort_order)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
@@ -232,10 +248,35 @@ CREATE TABLE IF NOT EXISTS homepage_content (
   cta_href VARCHAR(220) NULL,
   sort_order INT NOT NULL DEFAULT 0,
   is_active TINYINT(1) NOT NULL DEFAULT 1,
+  content_version BIGINT UNSIGNED NOT NULL DEFAULT 0,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
   KEY homepage_content_type_order_idx (content_type, sort_order),
   KEY homepage_content_active_idx (is_active)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+ALTER TABLE home_slides
+  ADD COLUMN IF NOT EXISTS content_version BIGINT UNSIGNED NOT NULL DEFAULT 0,
+  MODIFY updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3);
+
+ALTER TABLE homepage_content
+  ADD COLUMN IF NOT EXISTS content_version BIGINT UNSIGNED NOT NULL DEFAULT 0,
+  MODIFY updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3);
+
+CREATE TABLE IF NOT EXISTS content_revisions (
+  id CHAR(36) NOT NULL PRIMARY KEY,
+  entity_type VARCHAR(16) NOT NULL,
+  entity_id VARCHAR(120) NOT NULL,
+  version BIGINT UNSIGNED NOT NULL,
+  action VARCHAR(16) NOT NULL,
+  restored_from_id CHAR(36) NULL,
+  author_id CHAR(36) NULL,
+  author_name VARCHAR(180) NULL,
+  author_email VARCHAR(190) NULL,
+  data_json MEDIUMTEXT NOT NULL,
+  created_at DATETIME(3) NOT NULL,
+  UNIQUE KEY content_revisions_entity_version (entity_type, entity_id, version),
+  KEY content_revisions_entity_created (entity_type, entity_id, created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS media_files (

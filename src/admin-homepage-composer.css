@@ -1,0 +1,136 @@
+.homepage-composer {
+  margin-bottom: 20px;
+}
+
+.homepage-composer .homepage-composer-split {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--ri-radius, 14px);
+  background: var(--surface, #fff);
+}
+
+.homepage-composer-blocks,
+.homepage-composer-settings {
+  padding: 16px;
+}
+
+.homepage-composer-settings h4 {
+  margin: 0;
+  font-size: 15px !important;
+  line-height: 1.5;
+}
+
+.homepage-composer-settings fieldset {
+  display: grid;
+  min-width: 0;
+  gap: 20px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.homepage-composer-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.homepage-composer-list > li {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) 28px;
+  gap: 8px;
+  align-items: center;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface, #fff);
+}
+
+.homepage-composer-list > li.is-selected {
+  border-color: var(--green);
+  background: var(--green-soft);
+}
+
+.homepage-composer-list > li > svg {
+  color: var(--muted);
+  cursor: grab;
+}
+
+.homepage-composer .homepage-composer-block {
+  min-width: 0;
+  min-height: 50px;
+  height: auto;
+  padding: 0;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  white-space: normal;
+}
+
+.homepage-composer-block span {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+}
+
+.homepage-composer-block strong {
+  font-size: 12px !important;
+  line-height: 1.45;
+}
+
+.homepage-composer-block small {
+  color: var(--muted);
+  font-size: 11px !important;
+  line-height: 1.4;
+}
+
+.homepage-composer-order {
+  display: grid;
+  gap: 4px;
+}
+
+.homepage-composer-order .icon-tool {
+  width: 28px;
+  min-width: 28px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0;
+}
+
+.homepage-composer .homepage-composer-visible {
+  grid-template-columns: 17px 16px minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+}
+
+.homepage-composer-settings .checkbox-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.homepage-composer-economy-card {
+  display: grid;
+  gap: 14px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg-soft);
+}
+
+.homepage-composer-error {
+  margin: 0;
+  color: var(--ri-destructive, #a72c2c);
+  font-size: 12px !important;
+  line-height: 1.6;
+}
+
+@media (max-width: 980px) {
+  .homepage-composer-blocks,
+  .homepage-composer-settings {
+    max-height: 660px;
+    padding: 12px;
+  }
+}

@@ -1,5 +1,21 @@
 export type ApiRole = 'admin' | 'editor' | 'applicant' | 'client' | 'volunteer' | 'investor' | 'patron' | 'contributor' | 'donor' | 'user';
 
+export type ApiSiteSettings = {
+  organizationName: string;
+  seoTitle: string;
+  seoDescription: string;
+  publicContact: {
+    email: string;
+    phone: string;
+    phoneDisplay: string;
+  };
+  updatedAt: string | null;
+};
+
+export type ApiSiteSettingsUpdate = Partial<Pick<ApiSiteSettings, 'organizationName' | 'seoTitle' | 'seoDescription'>> & {
+  publicContact?: Partial<Pick<ApiSiteSettings['publicContact'], 'email' | 'phone'>>;
+};
+
 export type ApiUser = {
   id: string;
   role: ApiRole;
@@ -11,6 +27,22 @@ export type ApiUser = {
   createdAt: string;
 };
 
+export type ApiMfaChallenge = { required: true; enrollmentRequired: boolean };
+export type ApiAuthSession = { user: ApiUser | null; mfa?: ApiMfaChallenge };
+export type ApiLoginResponse = { user: ApiUser; mfa?: never } | { user?: never; mfa: ApiMfaChallenge };
+export type ApiMfaStatus = {
+  enabled: boolean;
+  required: boolean;
+  pending: boolean;
+  enrollmentRequired: boolean;
+  recoveryCodesRemaining: number;
+};
+
+export type ApiClientStats = {
+  registeredClients: number;
+  updatedAt: string;
+};
+
 export type ApiNewsItem = {
   id: string;
   title: string;
@@ -20,6 +52,11 @@ export type ApiNewsItem = {
   body?: string;
   tag?: string;
   imageUrl?: string;
+  status?: 'draft' | 'published' | 'scheduled';
+  publishAt?: string | null;
+  version?: number;
+  updatedAt?: string;
+  hasPublishedVersion?: boolean;
 };
 
 export type ApiNewsLike = {
@@ -51,11 +88,13 @@ export type ApiHomeSlide = {
   ctaHref: string;
   sortOrder: number;
   isActive: boolean;
+  version?: number;
+  updatedAt?: string;
 };
 
 export type ApiHomepageContentItem = {
   id: string;
-  contentType: 'section' | 'gallery';
+  contentType: 'section' | 'gallery' | 'config';
   label: string;
   title: string;
   body: string;
@@ -65,6 +104,21 @@ export type ApiHomepageContentItem = {
   sortOrder: number;
   isActive: boolean;
   updatedAt: string;
+  version?: number;
+};
+
+export type ContentEntityType = 'news' | 'slide' | 'homepage';
+export type ApiContentRecord = ApiNewsItem | ApiHomeSlide | ApiHomepageContentItem;
+export type ApiContentRevision = {
+  id: string;
+  entityType: ContentEntityType;
+  entityId: string;
+  version: number;
+  createdAt: string;
+  author: { id: string; name: string; email: string } | null;
+  action: 'baseline' | 'save' | 'restore';
+  restoredFromId: string | null;
+  data: ApiContentRecord;
 };
 
 export type ApiClientRecord = {
@@ -337,16 +391,75 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 }
 
 export async function getSession() {
-  const body = await request<{ user: ApiUser | null }>('/api/auth/me');
+  const body = await getAuthSession();
   return body.user;
 }
 
+export function getAuthSession() {
+  return request<ApiAuthSession>('/api/auth/me', { cache: 'no-store' });
+}
+
+export function getMfaStatus() {
+  return request<ApiMfaStatus>('/api/auth/mfa/status', { cache: 'no-store' });
+}
+
+export function setupMfa() {
+  return request<{ secret: string; otpauthUri: string }>('/api/auth/mfa/setup', { method: 'POST', body: '{}' });
+}
+
+export function enableMfa(code: string) {
+  return request<{ user: ApiUser; recoveryCodes: string[] }>('/api/auth/mfa/enable', { method: 'POST', body: JSON.stringify({ code }) });
+}
+
+export function verifyMfa(code: string) {
+  return request<{ user: ApiUser }>('/api/auth/mfa/verify', { method: 'POST', body: JSON.stringify({ code }) });
+}
+
+export function disableMfa(code: string) {
+  return request<{ ok: true }>('/api/auth/mfa/disable', { method: 'POST', body: JSON.stringify({ code }) });
+}
+
+export function regenerateMfaRecoveryCodes(code: string) {
+  return request<{ recoveryCodes: string[] }>('/api/auth/mfa/recovery-codes', { method: 'POST', body: JSON.stringify({ code }) });
+}
+
+export function cancelMfa() {
+  return request<{ ok: true }>('/api/auth/mfa/cancel', { method: 'POST', body: '{}' });
+}
+
+export async function getClientStats(signal?: AbortSignal) {
+  const body = await request<{ stats: ApiClientStats }>('/api/public/client-stats', { cache: 'no-store', signal });
+  const stats = body?.stats;
+  if (!stats || !Number.isSafeInteger(stats.registeredClients) || stats.registeredClients < 0 ||
+      typeof stats.updatedAt !== 'string' || !Number.isFinite(Date.parse(stats.updatedAt))) {
+    throw new Error('Aktuální počet klientů není dostupný.');
+  }
+  return stats;
+}
+
+export async function getSiteSettings() {
+  const body = await request<{ settings: ApiSiteSettings }>('/api/site-settings');
+  return body.settings;
+}
+
+export async function getAdminSiteSettings() {
+  const body = await request<{ settings: ApiSiteSettings }>('/api/admin/site-settings');
+  return body.settings;
+}
+
+export async function updateSiteSettings(settings: ApiSiteSettingsUpdate) {
+  const body = await request<{ settings: ApiSiteSettings }>('/api/admin/site-settings', {
+    method: 'PATCH',
+    body: JSON.stringify(settings)
+  });
+  return body.settings;
+}
+
 export async function loginUser(email: string, password: string, role: ApiRole) {
-  const body = await request<{ user: ApiUser }>('/api/auth/login', {
+  return request<ApiLoginResponse>('/api/auth/login', {
     method: 'POST',
     body: JSON.stringify({ email, password, role })
   });
-  return body.user;
 }
 
 export async function registerClient(name: string, email: string, phone: string, password: string) {
@@ -391,6 +504,24 @@ export async function confirmPasswordReset(token: string, password: string) {
 export async function listNews() {
   const body = await request<{ news: ApiNewsItem[] }>('/api/news');
   return body.news;
+}
+
+export async function listAdminNews() {
+  const body = await request<{ news: ApiNewsItem[] }>('/api/admin/news');
+  return body.news;
+}
+
+export async function listContentRevisions(entityType: ContentEntityType, entityId: string) {
+  const params = new URLSearchParams({ entityType, entityId });
+  const body = await request<{ revisions: ApiContentRevision[] }>(`/api/admin/revisions?${params}`);
+  return body.revisions;
+}
+
+export async function restoreContentRevision(id: string, expected: { version?: number; updatedAt?: string } = {}) {
+  return request<{ entityType: ContentEntityType; record: ApiContentRecord }>(`/api/admin/revisions/${encodeURIComponent(id)}/restore`, {
+    method: 'POST',
+    body: JSON.stringify(expected)
+  });
 }
 
 export async function saveNews(news: ApiNewsItem) {
@@ -579,19 +710,13 @@ export async function listPublicMedia(category?: string) {
 }
 
 export async function uploadMediaFile(file: File, category = 'transparency') {
-  const toBase64 = async (value: File) => {
-    const buffer = await value.arrayBuffer();
-    const byteString = String.fromCharCode(...new Uint8Array(buffer));
-    return btoa(byteString);
-  };
-
   const body = await request<{ media: ApiMediaUpload }>('/api/media/upload', {
     method: 'POST',
     body: JSON.stringify({
       fileName: file.name,
       mimeType: file.type || 'application/pdf',
       fileSize: file.size,
-      contentBase64: await toBase64(file),
+      contentBase64: (await fileToBase64(file)).replace(/^data:[^,]*,/, ''),
       category
     })
   });

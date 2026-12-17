@@ -1,0 +1,85 @@
+/* REST||ART Design Library — verified 2026-11-11 at restart-designsystem.dk-i.cz/zaklady.
+   Local tokens keep both the public website and administration independent of its availability. */
+@media screen {
+  :root {
+    --ri-primary: oklch(52% .12 150);
+    --ri-primary-deep: oklch(42% .1 150);
+    --ri-forest: oklch(25% .04 155);
+    --ri-gold: oklch(68% .12 85);
+    --ri-gold-light: oklch(85% .14 88);
+    --ri-secondary: oklch(95% .025 150);
+    --ri-accent: oklch(96% .05 95);
+    --ri-background: oklch(97.6% .006 140);
+    --ri-border: oklch(92% .015 150);
+    --ri-foreground: oklch(24% .035 155);
+    --ri-muted-foreground: oklch(48% .025 155);
+    --ri-destructive: oklch(57.7% .22 27);
+    --ri-radius: .875rem;
+    --ri-gradient-forest: linear-gradient(135deg, oklch(22% .04 155), oklch(36% .06 155));
+    --ri-gradient-gold: linear-gradient(135deg, var(--ri-gold), var(--ri-gold-light));
+    --bg: var(--ri-background);
+    --bg-soft: var(--ri-background);
+    --bg-green: var(--ri-secondary);
+    --text: var(--ri-foreground);
+    --muted: var(--ri-muted-foreground);
+    --line: var(--ri-border);
+    --green: var(--ri-primary);
+    --green-dark: var(--ri-primary-deep);
+    --green-deep: var(--ri-forest);
+    --green-soft: var(--ri-secondary);
+    --gold: var(--ri-gold);
+    --gold-soft: var(--ri-accent);
+    --surface: #fff;
+  }
+
+  .button,
+  .admin-app-shell .workspace-main .button {
+    border-radius: var(--ri-radius);
+  }
+
+  .button.primary {
+    border-color: var(--ri-primary);
+    background: var(--ri-primary);
+    color: #fff;
+  }
+
+  .button.primary:hover {
+    border-color: var(--ri-primary-deep);
+    background: var(--ri-primary-deep);
+  }
+
+  .button.secondary {
+    border-color: var(--ri-border);
+    background: var(--ri-secondary);
+    color: var(--ri-primary-deep);
+  }
+
+  .button.secondary:hover {
+    border-color: var(--ri-primary);
+    background: color-mix(in oklch, var(--ri-secondary), var(--ri-primary) 6%);
+  }
+
+  .admin-app-shell .admin-card {
+    border-radius: var(--ri-radius);
+  }
+
+  .admin-app-shell .admin-card :is(input, select, textarea) {
+    border-color: var(--ri-border);
+    border-radius: 12px;
+  }
+
+  .admin-app-shell .workspace-topbar {
+    background: color-mix(in srgb, var(--surface) 97%, transparent);
+  }
+
+  .admin-nav-theme .admin-nav-area[aria-pressed='true'] {
+    color: var(--ri-gold-light);
+  }
+
+  .admin-nav-theme .admin-nav-item[aria-pressed='true'],
+  .admin-nav-theme .admin-nav-content-child[aria-pressed='true'] {
+    background: var(--ri-secondary);
+    border-color: var(--ri-border);
+    color: var(--ri-primary-deep);
+  }
+}

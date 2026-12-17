@@ -1,6 +1,24 @@
 import React from 'react';
 import { createPortal } from 'react-dom';
 import { createRoot } from 'react-dom/client';
+import { Column } from '@once-ui-system/core/components/Column';
+import { SplitView } from '@once-ui-system/core/components/SplitView';
+import { LayoutProvider as OnceLayoutProvider } from '@once-ui-system/core/contexts';
+import { HeroAtmosphere } from './HeroAtmosphere';
+import HomeFeatureSection from './HomeFeatureSections';
+import { useAdminDraft } from './useAdminDraft';
+import AdminDraftStatus from './AdminDraftStatus';
+import AdminRevisionHistory from './AdminRevisionHistory';
+import AdminHomepageComposer from './AdminHomepageComposer';
+import AdminPagePreview from './AdminPagePreview';
+import AdminGalleryBatch from './AdminGalleryBatch';
+import { getHomepageLayout, isHomepageBlockVisible, type HomepageBlockId } from './homepageFeatures';
+import AdminSidebar, { adminNavItems, type AdminSection } from './AdminSidebar';
+import AdminPagination, { useAdminPagination } from './AdminPagination';
+import AdminDesignSystem from './AdminDesignSystem';
+import { useAdminNavigation } from './useAdminNavigation';
+import { parseAdminHref, type ContentEditorTab } from './adminNavigation';
+import { SiteSettingsProvider, useSiteSettings } from './SiteSettingsProvider';
 import {
   ArrowRight,
   AlertCircle,
@@ -79,8 +97,12 @@ import publicContact from './publicContact.json';
 import socialPreview from './socialPreview.json';
 import type { TransparencyDocument } from './transparentDocuments';
 import GalleryPage from './GalleryPage';
+import ClientStat from './ClientStat';
+import MfaChallenge from './MfaChallenge';
+import AccountSecurity from './AccountSecurity';
 import {
-  getSession,
+  getAuthSession,
+  cancelMfa,
   addNewsComment,
   confirmPasswordReset,
   deleteClient as deleteClientRecord,
@@ -98,6 +120,7 @@ import {
   listMaterialOffers,
   listHomepageContent,
   listNews,
+  listAdminNews,
   listNewsDiscussion,
   listNotifications,
   listMyProjectApplications,
@@ -141,6 +164,7 @@ import {
   type ApiMaterialOfferType,
   type ApiMaterialOfferTransport,
   type ApiMediaFile,
+  type ApiNewsItem,
   type ApiHomepageContentItem,
   type ApiNewsComment,
   type ApiNewsLike,
@@ -150,11 +174,14 @@ import {
   type ApiProjectApplication,
   type ApiProjectApplicationType,
   type ApiRole,
+  type ApiMfaChallenge,
   type ApiUser
 } from './api';
 import './styles.css';
 import './redesign.css';
 import './gallery.css';
+import './admin-workspace.css';
+import './design-system.css';
 
 type MethodologyDocumentBlock =
   | { type: 'paragraph'; text: string }
@@ -330,7 +357,7 @@ const staticPages: Record<string, { label: string; title: string; lead: string; 
     title: 'Média',
     lead: 'Základní informace pro novináře, partnery a veřejnou komunikaci projektu.',
     sections: [
-      { title: 'O projektu', text: 'REST||ART Integrace je neziskový projekt druhých šancí zaměřený na mentoring, práci, bydlení, stabilizaci a návrat lidí zpět do života.' },
+      { title: 'O projektu', text: 'REST||ART Integrace je neziskový projekt druhých šancí zaměřený na reintegraci lidí na okraji společnosti. Využívá mentoring, práci, bydlení, stabilizaci pro úspěšný návrat lidí zpět do života.' },
       { title: 'Kontakt pro média', text: `Pro mediální dotazy použijte kontaktní formulář nebo e-mail ${publicContact.email}.` }
     ]
   },
@@ -442,6 +469,7 @@ const getRouteLabel = (path: string) => {
 
 const normalizePath = (value: string) => {
   const path = (value.replace(/^#/, '').split('?')[0] || '/') as string;
+  if (import.meta.env.DEV && path === '/navrh-uvodu') return path;
   if (routeLabels[path]) return path;
   if (/^\/pribehy-druhe-sance\/[^/]+$/.test(path)) return path;
   if (/^\/aktuality\/[^/]+(?:\/[^/]+)?$/.test(path)) return path;
@@ -464,6 +492,7 @@ const internalHrefPath = (href: string) => normalizePath(href.replace(/^#/, ''))
 
 const navigateToPath = (path: string) => {
   const nextPath = normalizePath(path);
+  if (window.location.pathname === '/admin' && !window.dispatchEvent(new CustomEvent('restart:admin-before-leave', { cancelable: true }))) return;
   window.history.pushState(null, '', nextPath);
   window.dispatchEvent(new Event('popstate'));
 };
@@ -486,16 +515,26 @@ type ClientRecord = {
   createdAt: string;
 };
 
-type NewsItem = {
-  id: string;
-  title: string;
-  slug?: string;
-  date: string;
-  excerpt: string;
-  body?: string;
-  tag?: string;
-  imageUrl?: string;
-};
+type NewsItem = ApiNewsItem;
+
+function isPublicNews(item: NewsItem) {
+  if (item.status === 'draft') return false;
+  const publishAt = item.publishAt ? new Date(item.publishAt).getTime() : null;
+  return publishAt === null || (Number.isFinite(publishAt) && publishAt <= Date.now());
+}
+
+function newsPublicationLabel(item: NewsItem) {
+  if (item.status === 'draft') return 'Koncept';
+  if (item.status === 'scheduled' && !isPublicNews(item)) return 'Naplánováno';
+  return 'Zveřejněno';
+}
+
+function toLocalDateTime(value?: string | null) {
+  if (!value) return '';
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return '';
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+}
 
 const storyTag = 'Příběhy druhé šance';
 const mediaMaterialsTag = 'Média a materiály';
@@ -548,8 +587,6 @@ type NewsDiscussion = {
 
 type HomeSlide = ApiHomeSlide;
 type HomepageContentItem = ApiHomepageContentItem;
-type ContentEditorTab = 'hero' | 'gallery' | 'sections';
-
 type FormDraft = Record<string, string>;
 
 type FormTemplate = {
@@ -1112,7 +1149,6 @@ type ClientSettingsDraft = {
   privacyMode: string;
   documentEmails: boolean;
   commentEmails: boolean;
-  twoFactorEnabled: boolean;
 };
 
 type ProjectApplicationDraft = {
@@ -1211,14 +1247,10 @@ type AdminDialogState =
 
 type AdminSettingsDraft = {
   organizationName: string;
-  primaryColor: string;
+  email: string;
+  phone: string;
   seoTitle: string;
   seoDescription: string;
-  cookiesMode: string;
-  loginMode: string;
-  rolesMode: string;
-  passwordResetMode: string;
-  twoFactorMode: string;
 };
 
 type LayoutConfig = {
@@ -1264,20 +1296,6 @@ type CookieCatalogItem = {
   policyUrl?: string;
 };
 
-type AdminSection =
-  | 'dashboard'
-  | 'news'
-  | 'content'
-  | 'clients'
-  | 'forms'
-  | 'tools'
-  | 'codeArchive'
-  | 'media'
-  | 'materialOffers'
-  | 'users'
-  | 'notifications'
-  | 'settings';
-
 type ClientSection =
   | 'dashboard'
   | 'profile'
@@ -1289,6 +1307,7 @@ type ClientSection =
   | 'settings';
 
 type AdminActivityKind = 'notification' | 'comment' | 'like' | 'registration' | 'client' | 'document' | 'news';
+type AdminDataStatus = { loading: boolean; errors: string[]; updatedAt: string | null };
 
 type AdminActivityTarget = {
   tab: AdminSection;
@@ -1339,23 +1358,6 @@ const LayoutContext = React.createContext<LayoutConfig>(layoutConfig);
 const IconContext = React.createContext<IconConfig>(iconConfig);
 const ToastContext = React.createContext<ToastContextValue | null>(null);
 
-const adminNavItems: Array<WorkspaceNavItem<AdminSection>> = [
-  { id: 'dashboard', label: 'Dashboard', text: 'Statistiky a rychlé akce', icon: LayoutDashboard },
-  { id: 'news', label: 'Aktuality', text: 'Publikace a archiv', icon: Newspaper },
-  { id: 'content', label: 'Obsah webu', text: 'Hero, galerie a veřejné sekce', icon: FileStack },
-  { id: 'clients', label: 'Klienti', text: 'Seznam, detail, stav', icon: Users },
-  { id: 'forms', label: 'Tiskové formuláře', text: 'Šablony a exporty', icon: ClipboardList },
-  { id: 'tools', label: 'Tools', text: 'ID, čárové kódy, QR', icon: Wrench },
-  { id: 'codeArchive', label: 'Archiv kódů', text: 'CSV, čárové kódy, QR', icon: FolderOpen },
-  { id: 'media', label: 'Média', text: 'Obrázky a dokumenty', icon: ImageIcon },
-  { id: 'materialOffers', label: 'Materiální dary', text: 'Oblečení, vybavení a knihy', icon: PackageOpen },
-  { id: 'users', label: 'Uživatelé a role', text: 'Admin, editor, user', icon: UserCog },
-  { id: 'notifications', label: 'Notifikace', text: 'Zprávy a upozornění', icon: Bell },
-  { id: 'settings', label: 'Nastavení', text: 'Branding, SEO, bezpečnost', icon: Settings }
-];
-
-const adminSectionIds = adminNavItems.map((item) => item.id);
-
 const toFeedbackTone = (value: string | null | undefined): FeedbackTone =>
   value === 'success' || value === 'error' || value === 'warning' || value === 'info' ? value : 'info';
 
@@ -1366,21 +1368,8 @@ const shortenActivityText = (value: string, maxLength = 132) => {
 
 const parseAdminActivityLink = (href?: string): AdminActivityTarget | null => {
   if (!href) return null;
-  const normalized = href.trim().replace(/^#/, '');
-  const [path, search = ''] = normalized.split('?');
-  if (path !== '/admin') return null;
-  const params = new URLSearchParams(search);
-  const tab = params.get('tab') as AdminSection | null;
-  const safeTab = tab && adminSectionIds.includes(tab) ? tab : 'dashboard';
-  return {
-    tab: safeTab,
-    clientId: params.get('client') ?? undefined,
-    newsId: params.get('news') ?? undefined,
-    notificationId: params.get('notification') ?? undefined,
-    userId: params.get('user') ?? undefined,
-    documentId: params.get('document') ?? undefined,
-    href
-  };
+  const target = parseAdminHref(href);
+  return target ? { ...target, href } : null;
 };
 
 const getAdminActivityQueryParam = (href: string | undefined, key: string) => {
@@ -2663,9 +2652,9 @@ const buildCodeArchiveEntriesFromCsv = (text: string, kind: CodeArchiveKind): Co
 
 function useStoredState<T>(key: string, initialValue: T) {
   const [value, setValue] = React.useState<T>(() => {
-    const stored = window.localStorage.getItem(key);
-    if (!stored) return initialValue;
     try {
+      const stored = window.localStorage.getItem(key);
+      if (!stored) return initialValue;
       return JSON.parse(stored) as T;
     } catch {
       return initialValue;
@@ -2673,7 +2662,11 @@ function useStoredState<T>(key: string, initialValue: T) {
   });
 
   React.useEffect(() => {
-    window.localStorage.setItem(key, JSON.stringify(value));
+    try {
+      window.localStorage.setItem(key, JSON.stringify(value));
+    } catch {
+      // Keep the in-memory choice even when the browser blocks local storage.
+    }
   }, [key, value]);
 
   return [value, setValue] as const;
@@ -3710,6 +3703,7 @@ function HomeSlideshow({ slides }: { slides: HomeSlide[] }) {
           <img className="hero-banner-bg" src={activeSlide.imageUrl} alt="" aria-hidden="true" loading="eager" fetchPriority="high" decoding="async" />
         )}
         <img className="hero-banner-main" src={activeSlide.imageUrl} alt="" loading="eager" fetchPriority="high" decoding="async" />
+        <HeroAtmosphere />
         {activeProgramStory && (
           <div className="hero-program-card" aria-live="polite">
             <p className="quiet-label">{activeProgramStory.label}</p>
@@ -4086,13 +4080,49 @@ function HomePage({
   const impactSection = section('impact');
   const seoSection = section('seo');
   const partnersSection = section('partners');
+  const jailbreakBand = (
+    <section className="green-band" aria-label="Program JAILBREAK">
+      <div>
+        <p>JAILBREAK</p>
+        <span>
+          Návrat po výkonu trestu začíná plánem. JAILBREAK ho pomáhá připravit už před propuštěním a po návratu
+          nabízí podporu při hledání práce a bydlení.
+        </span>
+      </div>
+      <a className="button inverse" href="/programy/jailbreak">
+        O programu JAILBREAK <ArrowRight size={18} aria-hidden="true" />
+      </a>
+    </section>
+  );
+  const partnersBlock = (
+    <section className="split-section partner-message">
+      <div>
+        <p className="section-label">{partnersSection.label}</p>
+        <h2>{partnersSection.title}</h2>
+      </div>
+      <div className="text-column">
+        <p>{partnersSection.body}</p>
+        <p>
+          Podpora projektu pomáhá pokrýt mentoring, první materiály, dopravu, dokumenty, pracovní přípravu a zázemí,
+          kde může člověk začít znovu.
+        </p>
+        <div className="inline-actions">
+          <a className="button primary" href={partnersSection.ctaHref || '/zapojeni'}>
+            {partnersSection.ctaLabel || 'Chci být partner'} <ArrowRight size={18} />
+          </a>
+          <a className="button secondary" href="/darujte">
+            Podpořit projekt
+          </a>
+        </div>
+      </div>
+    </section>
+  );
 
-  return (
-    <>
-      <HomeSlideshow slides={slides} />
-      <PracticePhotoSlideshow content={homepageContent} />
-
-      {streetwiseSection.isActive && <section className="streetwise-feature" aria-label="STREETWISE zázemí">
+  const homepageBlocks: Record<HomepageBlockId, React.ReactNode> = {
+    'hero': (<HomeSlideshow slides={slides} />),
+    'particle-text': (<HomeFeatureSection records={homepageContent} section="text">{jailbreakBand}</HomeFeatureSection>),
+    'gallery': (<PracticePhotoSlideshow content={homepageContent} />),
+    'streetwise': (streetwiseSection.isActive && <section className="streetwise-feature" aria-label="STREETWISE zázemí">
         <article className="streetwise-card streetwise-card-main">
           <p className="section-label">{streetwiseSection.label}</p>
           <h2>{streetwiseSection.title}</h2>
@@ -4126,18 +4156,17 @@ function HomePage({
           <img src="/images/crops/streetwise/streetwise-bouda-stavba.webp" alt="" />
           <figcaption>Reálná stavba z nalezeného materiálu</figcaption>
         </figure>
-      </section>}
-
-      <section className="stats-band" aria-label="Základní čísla">
+      </section>),
+    'stats': (<section className="stats-band" aria-label="Základní čísla">
+        <ClientStat />
         {stats.map((item) => (
           <div key={item.label}>
             <strong>{item.value}</strong>
             <span>{item.label}</span>
           </div>
         ))}
-      </section>
-
-      {greenBandSection.isActive && <section className="green-band">
+      </section>),
+    'green-band': (greenBandSection.isActive && <section className="green-band">
         <div>
           <p>{greenBandSection.title}</p>
           <span>{greenBandSection.body}</span>
@@ -4145,11 +4174,9 @@ function HomePage({
         <a className="button inverse" href={greenBandSection.ctaHref || '/co-delame'}>
           {greenBandSection.ctaLabel || 'Jak pracujeme'}
         </a>
-      </section>}
-
-      <ProjectRevealMini />
-
-      <section className="split-section">
+      </section>),
+    'reveal': (<ProjectRevealMini />),
+    'reality': (<section className="split-section">
         <div>
           <p className="section-label">Realita bez filtru</p>
           <h2>Problém, který nejde schovat do statistik.</h2>
@@ -4165,26 +4192,13 @@ function HomePage({
             než se znovu zlomí?
           </p>
         </div>
-      </section>
-
-      {economySection.isActive && <section className="content-section compact-section">
-        <SectionIntro
-          label={economySection.label}
-          title={economySection.title}
-          text={economySection.body}
-        />
-        <div className="metric-grid">
-          {realityCards.map((item) => (
-            <article className="metric-card" key={item.title}>
-              <strong>{item.value}</strong>
-              <h3>{item.title}</h3>
-              <p>{item.text}</p>
-            </article>
-          ))}
-        </div>
-      </section>}
-
-      {solutionSection.isActive && <section className="solution-section">
+      </section>),
+    'economy-cards': (economySection.isActive && (
+        <HomeFeatureSection records={homepageContent} section="economy">
+          <SectionIntro label={economySection.label} title={economySection.title} text={economySection.body} />
+        </HomeFeatureSection>
+      )),
+    'solution': (solutionSection.isActive && <section className="solution-section">
         <SectionIntro
           label={solutionSection.label}
           title={solutionSection.title}
@@ -4198,9 +4212,8 @@ function HomePage({
             </article>
           ))}
         </div>
-      </section>}
-
-      {impactSection.isActive && <section className="content-section compact-section">
+      </section>),
+    'impact': (impactSection.isActive && <section className="content-section compact-section">
         <SectionIntro
           label={impactSection.label}
           title={impactSection.title}
@@ -4215,9 +4228,8 @@ function HomePage({
             </article>
           ))}
         </div>
-      </section>}
-
-      {seoSection.isActive && <section className="homepage-seo-section" aria-labelledby="homepage-seo-title">
+      </section>),
+    'seo': (seoSection.isActive && <section className="homepage-seo-section" aria-labelledby="homepage-seo-title">
         <p className="section-label">{seoSection.label}</p>
         <h2 id="homepage-seo-title">{seoSection.title}</h2>
         <p>{seoSection.body}</p>
@@ -4227,9 +4239,8 @@ function HomePage({
           <span>podpora po výkonu trestu</span>
           <span>práce, bydlení a stabilizace</span>
         </div>
-      </section>}
-
-      <section className="project-video-section" id="projektove-video" aria-labelledby="project-video-title">
+      </section>),
+    'video': (<section className="project-video-section" id="projektove-video" aria-labelledby="project-video-title">
         <div className="project-video-copy">
           <p className="section-label">Video o projektu</p>
           <h2 id="project-video-title">RESTART Integrace v krátké animaci</h2>
@@ -4254,31 +4265,9 @@ function HomePage({
           />
           <figcaption>Oficiální krátké video projektu RESTART Integrace.</figcaption>
         </figure>
-      </section>
-
-      {partnersSection.isActive && <section className="split-section partner-message">
-        <div>
-          <p className="section-label">{partnersSection.label}</p>
-          <h2>{partnersSection.title}</h2>
-        </div>
-        <div className="text-column">
-          <p>{partnersSection.body}</p>
-          <p>
-            Podpora projektu pomáhá pokrýt mentoring, první materiály, dopravu, dokumenty, pracovní přípravu a zázemí,
-            kde může člověk začít znovu.
-          </p>
-          <div className="inline-actions">
-            <a className="button primary" href={partnersSection.ctaHref || '/zapojeni'}>
-              {partnersSection.ctaLabel || 'Chci být partner'} <ArrowRight size={18} />
-            </a>
-            <a className="button secondary" href="/darujte">
-              Podpořit projekt
-            </a>
-          </div>
-        </div>
-      </section>}
-
-      <section className="content-section">
+      </section>),
+    'particle-heart': (partnersSection.isActive && <HomeFeatureSection records={homepageContent} section="partners">{partnersBlock}</HomeFeatureSection>),
+    'links': (<section className="content-section">
         <SectionIntro
           label="Rozcestník"
           title="Vyberte oblast, kterou potřebujete řešit"
@@ -4297,9 +4286,8 @@ function HomePage({
             </a>
           ))}
         </div>
-      </section>
-
-      <section className="muted-section">
+      </section>),
+    'news': (<section className="muted-section">
         <SectionIntro
           label="Aktuálně"
           title="Poslední zprávy"
@@ -4309,9 +4297,11 @@ function HomePage({
           news={news.slice(0, 2)}
           discussion={discussion}
         />
-      </section>
-    </>
-  );
+      </section>)
+  };
+  return <>
+    {getHomepageLayout(homepageContent).order.filter((id) => isHomepageBlockVisible(id, homepageContent)).map((id) => <React.Fragment key={id}>{homepageBlocks[id]}</React.Fragment>)}
+  </>;
 }
 
 function WorkPage() {
@@ -4601,7 +4591,7 @@ function NewsDetailPage({
   const campaign = newsCampaignCover(item);
   const tree = newsBrandMedia.tree;
   useNewsSeo({ title: item.title, description: item.excerpt, path: newsPath(item), item });
-  
+
   return (
     <>
       <section className="story-detail-hero">
@@ -5763,7 +5753,15 @@ function MonetaryDonationPage() {
   );
 }
 
-function StaticInfoPage({ page }: { page: (typeof staticPages)[string] }) {
+function StaticInfoPage({ page: sourcePage }: { page: (typeof staticPages)[string] }) {
+  const { settings } = useSiteSettings();
+  const page = {
+    ...sourcePage,
+    sections: sourcePage.sections.map((section) => {
+      if (section.title !== 'Kontakt pro média') return section;
+      return { ...section, text: `Pro mediální dotazy použijte kontaktní formulář nebo e-mail ${settings.publicContact.email}.` };
+    })
+  };
   return (
     <section className="content-section static-info-page">
       <div className="static-info-head">
@@ -6091,7 +6089,15 @@ function SearchPage({ news }: { news: NewsItem[] }) {
   );
 }
 
-function MediaKitPage({ page, assets }: { page: (typeof staticPages)[string]; assets: PublicMediaAsset[] }) {
+function MediaKitPage({ page: sourcePage, assets }: { page: (typeof staticPages)[string]; assets: PublicMediaAsset[] }) {
+  const { settings } = useSiteSettings();
+  const page = {
+    ...sourcePage,
+    sections: sourcePage.sections.map((section) => {
+      if (section.title !== 'Kontakt pro média') return section;
+      return { ...section, text: `Pro mediální dotazy použijte kontaktní formulář nebo e-mail ${settings.publicContact.email}.` };
+    })
+  };
   return (
     <section className="content-section static-info-page">
       <div className="static-info-head">
@@ -7019,6 +7025,13 @@ function ContactPage({
   onNotify: (tone: FeedbackTone, title: string, text?: string) => void;
   onOpenCookieSettings: () => void;
 }) {
+  const { settings } = useSiteSettings();
+  const publicContact = settings.publicContact;
+  const currentContacts = contacts.map((contact) => {
+    if (contact.href?.startsWith('mailto:')) return { ...contact, value: publicContact.email, href: `mailto:${publicContact.email}` };
+    if (contact.href?.startsWith('tel:')) return { ...contact, value: publicContact.phoneDisplay, href: `tel:${publicContact.phone}` };
+    return contact;
+  });
   const prepareMessage = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -7044,7 +7057,7 @@ function ContactPage({
       />
       <section className="contact-section">
         <div className="contact-card">
-          {contacts.map((contact) => (
+          {currentContacts.map((contact) => (
             <div key={contact.label} className="contact-line">
               <span>{contact.label}</span>
               {contact.href ? <a href={contact.href}>{contact.value}</a> : <strong>{contact.value}</strong>}
@@ -7718,6 +7731,7 @@ function CookieConsent({
       decidedAt: new Date().toISOString(),
       version: COOKIE_CONSENT_VERSION
     };
+    applyGoogleConsentMode(nextPreferences);
     setPreferences(nextPreferences);
     window.dispatchEvent(new CustomEvent<CookiePreferences>(COOKIE_PREFERENCES_EVENT, { detail: nextPreferences }));
     setStatistics(nextStatistics);
@@ -7915,7 +7929,8 @@ function WorkspaceTopbar({
   account,
   badge,
   onLogout,
-  quickAction
+  quickAction,
+  showSessionControls = true
 }: {
   title: string;
   text: string;
@@ -7923,6 +7938,7 @@ function WorkspaceTopbar({
   badge: string;
   onLogout: () => void;
   quickAction?: React.ReactNode;
+  showSessionControls?: boolean;
   notificationCount?: number;
   onNotificationsClick?: () => void;
 }) {
@@ -7935,13 +7951,17 @@ function WorkspaceTopbar({
       </div>
       <div className="workspace-actions">
         {quickAction}
-        <div className="session-chip">
-          <UserRound size={16} />
-          <span>{account.name}</span>
-        </div>
-        <button className="button secondary" type="button" onClick={onLogout}>
-          <LogOut size={18} /> Odhlásit
-        </button>
+        {showSessionControls && (
+          <>
+            <div className="session-chip">
+              <UserRound size={16} />
+              <span>{account.name}</span>
+            </div>
+            <button className="button secondary" type="button" onClick={onLogout}>
+              <LogOut size={18} /> Odhlásit
+            </button>
+          </>
+        )}
       </div>
     </div>
   );
@@ -8075,6 +8095,9 @@ function AuthScreen({
           onLogin(apiAccount);
           return;
         }
+        setIsSubmitting(false);
+        setMessage('Pokračujte dvoufázovým ověřením.');
+        return;
       } catch (error) {
         if (error instanceof ApiRequestError && [400, 401, 403].includes(error.status)) {
           setIsSubmitting(false);
@@ -8444,11 +8467,11 @@ function ClientProfile({
   });
   const [profileMessage, setProfileMessage] = React.useState('');
   const [activeSection, setActiveSection] = React.useState<ClientSection>('dashboard');
+  const publicContact = useSiteSettings().settings.publicContact;
   const [settingsDraft, setSettingsDraft] = useStoredState<ClientSettingsDraft>(`restart-client-settings-${account.id}`, {
     privacyMode: 'Profil je viditelný pouze pracovníkům projektu',
     documentEmails: true,
-    commentEmails: true,
-    twoFactorEnabled: false
+    commentEmails: true
   });
   const [applicationDraft, setApplicationDraft] = useStoredState<ProjectApplicationDraft>(`restart-client-application-${account.id}`, {
     requestedRole: 'client',
@@ -9282,10 +9305,6 @@ function ClientProfile({
                   <input type="checkbox" checked={settingsDraft.commentEmails} onChange={(event) => setSettingsDraft((current) => ({ ...current, commentEmails: event.target.checked }))} />
                   Posílat upozornění ke komentářům a odpovědím
                 </label>
-                <label className="checkbox-field">
-                  <input type="checkbox" checked={settingsDraft.twoFactorEnabled} onChange={(event) => setSettingsDraft((current) => ({ ...current, twoFactorEnabled: event.target.checked }))} />
-                  Připravit dvoufázové ověření pro účet
-                </label>
                 <button className="button primary" type="button" onClick={saveAccountSettings}>
                   <Save size={18} /> Uložit nastavení
                 </button>
@@ -9302,11 +9321,8 @@ function ClientProfile({
                     <dt>E-mail účtu</dt>
                     <dd>{account.email}</dd>
                   </div>
-                  <div>
-                    <dt>2FA</dt>
-                    <dd>{settingsDraft.twoFactorEnabled ? 'Připraveno k aktivaci' : 'Vypnuto'}</dd>
-                  </div>
                 </dl>
+                {!account.password && <AccountSecurity onReauthenticate={onLogout} />}
               </article>
             </div>
           )}
@@ -9318,14 +9334,20 @@ function ClientProfile({
 }
 
 function App() {
+  const { settings: publicSiteSettings } = useSiteSettings();
   const [clients, setClients] = useStoredState<ClientRecord[]>('restart-admin-clients', []);
-  const [news, setNews] = useStoredState<NewsItem[]>('restart-public-news', starterNews);
+  const [storedNews, setNews] = useStoredState<NewsItem[]>('restart-public-news', starterNews);
+  const [adminNews, setAdminNews] = React.useState<NewsItem[] | null>(null);
   const [newsDiscussion, setNewsDiscussion] = React.useState<NewsDiscussion>({ likes: {}, comments: [] });
-  const [slides, setSlides] = useStoredState<HomeSlide[]>('restart-home-slides', starterSlides);
-  const [homepageContent, setHomepageContent] = useStoredState<HomepageContentItem[]>(
+  const [storedSlides, setSlides] = useStoredState<HomeSlide[]>('restart-home-slides', starterSlides);
+  const [storedHomepageContent, setHomepageContent] = useStoredState<HomepageContentItem[]>(
     'restart-homepage-content',
     defaultHomepageContent
   );
+  const [adminPreviewData, setAdminPreviewData] = React.useState<{ path?: string; news?: NewsItem[]; slides?: HomeSlide[]; homepageContent?: HomepageContentItem[] } | null>(null);
+  const news = adminPreviewData?.news ?? storedNews;
+  const slides = adminPreviewData?.slides ?? storedSlides;
+  const homepageContent = adminPreviewData?.homepageContent ?? storedHomepageContent;
   const [formTemplates, setFormTemplates] = useStoredState<FormTemplate[]>('restart-form-templates', []);
   const [accounts, setAccounts] = useStoredState<AuthAccount[]>('restart-auth-accounts', starterAccounts);
   const [managedUsers, setManagedUsers] = React.useState<ManagedUser[]>([]);
@@ -9339,11 +9361,66 @@ function App() {
   const [emailTemplates, setEmailTemplates] = React.useState<ApiEmailTemplate[]>([]);
   const [sessionId, setSessionId] = useStoredState<string | null>('restart-auth-session', null);
   const [apiAccount, setApiAccount] = React.useState<AuthAccount | null>(null);
+  const [mfaChallenge, setMfaChallenge] = React.useState<ApiMfaChallenge | null>(null);
   const [modal, setModal] = React.useState<ModalState>(null);
   const [cookieSettingsOpen, setCookieSettingsOpen] = React.useState(false);
   const { notify } = useToast();
-  const currentPath = useHashPath();
+  const browserPath = useHashPath();
+  const currentPath = adminPreviewData?.path ?? browserPath;
+  const isHomePreview = import.meta.env.DEV && currentPath === '/navrh-uvodu';
+  const isAdminPagePreview = window.parent !== window && new URLSearchParams(window.location.search).get('adminPreview') === '1';
+  React.useEffect(() => {
+    if (!isHomePreview && !isAdminPagePreview) return;
+    const previousTitle = document.title;
+    const previousRobots = document.querySelector('meta[name="robots"]');
+    const previousContent = previousRobots?.getAttribute('content');
+    const robots = previousRobots ?? document.createElement('meta');
+    robots.setAttribute('name', 'robots');
+    robots.setAttribute('content', 'noindex, nofollow');
+    if (!previousRobots) document.head.append(robots);
+    document.title = 'Neveřejný náhled stránky | REST||ART Integrace';
+    return () => {
+      document.title = previousTitle;
+      if (!previousRobots) robots.remove();
+      else if (previousContent === null) robots.removeAttribute('content');
+      else robots.setAttribute('content', previousContent ?? '');
+    };
+  }, [isHomePreview, isAdminPagePreview]);
+  React.useEffect(() => {
+    document.querySelector('meta[property="og:site_name"]')?.setAttribute('content', publicSiteSettings.organizationName);
+    if (currentPath !== '/') return;
+    document.title = publicSiteSettings.seoTitle;
+    document.querySelector('meta[name="description"]')?.setAttribute('content', publicSiteSettings.seoDescription);
+    document.querySelector('meta[property="og:title"]')?.setAttribute('content', publicSiteSettings.seoTitle);
+    document.querySelector('meta[property="og:description"]')?.setAttribute('content', publicSiteSettings.seoDescription);
+  }, [currentPath, publicSiteSettings]);
   const currentAccount = apiAccount ?? (localAuthFallbackEnabled() ? accounts.find((account) => account.id === sessionId) : null) ?? null;
+  React.useEffect(() => {
+    if (!isAdminPagePreview || currentAccount?.role !== 'admin') { setAdminPreviewData(null); return; }
+    const receivePreview = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin || event.source !== window.parent || event.data?.type !== 'restart:admin-preview') return;
+      const payload = event.data.payload;
+      if (!payload || typeof payload !== 'object') return;
+      const next: NonNullable<typeof adminPreviewData> = {};
+      if (typeof payload.path === 'string' && payload.path.startsWith('/') && !payload.path.startsWith('//') && !payload.path.startsWith('/admin')) next.path = normalizePath(payload.path);
+      if (Array.isArray(payload.homepageContent)) next.homepageContent = payload.homepageContent.filter((item: HomepageContentItem) => item && typeof item.id === 'string' && typeof item.body === 'string' && ['section', 'gallery', 'config'].includes(item.contentType)).slice(0, 2000);
+      if (Array.isArray(payload.news)) next.news = payload.news.filter((item: NewsItem) => item && typeof item.id === 'string' && typeof item.title === 'string' && typeof item.excerpt === 'string').slice(0, 2000);
+      if (Array.isArray(payload.slides)) next.slides = payload.slides.filter((item: HomeSlide) => item && typeof item.id === 'string' && typeof item.title === 'string' && typeof item.imageUrl === 'string').slice(0, 200);
+      setAdminPreviewData(next);
+    };
+    window.addEventListener('message', receivePreview);
+    window.parent.postMessage({ type: 'restart:admin-preview-ready' }, window.location.origin);
+    return () => window.removeEventListener('message', receivePreview);
+  }, [isAdminPagePreview, currentAccount?.id, currentAccount?.role]);
+  React.useEffect(() => {
+    if (currentAccount?.role !== 'admin') setAdminNews(null);
+  }, [currentAccount?.id, currentAccount?.role]);
+  React.useEffect(() => {
+    if (!adminNews) return;
+    let active = true;
+    listNews().then((items) => { if (active) setNews(items); }).catch(() => undefined);
+    return () => { active = false; };
+  }, [adminNews, setNews]);
 
   const refreshNewsDiscussion = React.useCallback(async () => {
     const discussion = await listNewsDiscussion();
@@ -9360,12 +9437,16 @@ function App() {
   }, [slides, setSlides]);
 
   React.useEffect(() => {
-    getSession()
-      .then((user) => setApiAccount(user ? fromApiUser(user) : null))
+    getAuthSession()
+      .then((session) => {
+        setApiAccount(session.user ? fromApiUser(session.user) : null);
+        setMfaChallenge(session.mfa ?? null);
+        if (session.mfa) setSessionId(null);
+      })
       .catch(() => setApiAccount(null));
     listNews()
       .then((items) => {
-        setNews(mergeNewsItems(starterNews, items));
+        setNews(mergeNewsItems([], items));
       })
       .catch(() => undefined);
     listSlides()
@@ -9417,65 +9498,39 @@ function App() {
     }, currentAccount ? 900 : 2400);
   }, [currentAccount?.id, currentPath, refreshNewsDiscussion]);
 
+  const [adminRefresh, setAdminRefresh] = React.useState(0);
+  const [adminDataStatus, setAdminDataStatus] = React.useState<AdminDataStatus>({ loading: true, errors: [], updatedAt: null });
   React.useEffect(() => {
     if (currentAccount?.role !== 'admin' || currentPath !== '/admin') return;
-    let isActive = true;
-    loadFallbackFormTemplates()
-      .then((templates) => {
-        if (isActive) setFormTemplates((current) => (current.length > 0 ? current : templates));
-      })
-      .catch(() => undefined);
-    listClients()
-      .then((items) => {
-        if (isActive) setClients(items.map(fromApiClient));
-      })
-      .catch(() => undefined);
-    listFormTemplates()
-      .then((items) => {
+    let active = true;
+    setAdminDataStatus((current) => ({ ...current, loading: true, errors: [] }));
+    loadFallbackFormTemplates().then((items) => {
+      if (active) setFormTemplates((current) => current.length ? current : items);
+    }).catch(() => undefined);
+    const tasks = [
+      { label: 'klienti', request: listClients().then((items) => { if (active) setClients(items.map(fromApiClient)); }) },
+      { label: 'formuláře', request: listFormTemplates().then((items) => {
         const mapped = items.map(fromApiFormTemplate).filter((template) => template.fields.length > 0);
-        if (isActive && mapped.length > 0) setFormTemplates(mapped);
-      })
-      .catch(() => undefined);
-    listUsers()
-      .then((items) => {
-        if (isActive) setManagedUsers(items);
-      })
-      .catch(() => undefined);
-    listProjectApplications()
-      .then((items) => {
-        if (isActive) setProjectApplications(items);
-      })
-      .catch(() => undefined);
-    listMedia()
-      .then((items) => {
-        if (isActive) setMediaFiles(items);
-      })
-      .catch(() => undefined);
-    listDocuments()
-      .then((items) => {
-        if (isActive) setClientDocuments(items);
-      })
-      .catch(() => undefined);
-    listNotifications()
-      .then((items) => {
-        if (isActive) setNotifications(items);
-      })
-      .catch(() => undefined);
-    listMaterialOffers()
-      .then((items) => {
-        if (isActive) setMaterialOffers(items);
-      })
-      .catch(() => undefined);
-    listEmailTemplates()
-      .then((items) => {
-        if (isActive) setEmailTemplates(items);
-      })
-      .catch(() => undefined);
-    return () => {
-      isActive = false;
-    };
-  }, [currentAccount?.id, currentAccount?.role, currentPath, setClients, setFormTemplates]);
-React.useEffect(() => {
+        if (active && mapped.length) setFormTemplates(mapped);
+      }) },
+      { label: 'uživatelé', request: listUsers().then((items) => { if (active) setManagedUsers(items); }) },
+      { label: 'žádosti', request: listProjectApplications().then((items) => { if (active) setProjectApplications(items); }) },
+      { label: 'média', request: listMedia().then((items) => { if (active) setMediaFiles(items); }) },
+      { label: 'dokumenty', request: listDocuments().then((items) => { if (active) setClientDocuments(items); }) },
+      { label: 'notifikace', request: listNotifications().then((items) => { if (active) setNotifications(items); }) },
+      { label: 'materiální nabídky', request: listMaterialOffers().then((items) => { if (active) setMaterialOffers(items); }) },
+      { label: 'e-mailové šablony', request: listEmailTemplates().then((items) => { if (active) setEmailTemplates(items); }) },
+      { label: 'aktuality', request: listAdminNews().then((items) => { if (active) setAdminNews(items); }) },
+      { label: 'obsah webu', request: listHomepageContent().then((items) => { if (active) setHomepageContent(mergeHomepageContent(items)); }) }
+    ];
+    Promise.allSettled(tasks.map((task) => task.request)).then((results) => {
+      if (!active) return;
+      const errors = tasks.filter((_, index) => results[index].status === 'rejected').map((task) => task.label);
+      setAdminDataStatus({ loading: false, errors, updatedAt: new Date().toISOString() });
+    });
+    return () => { active = false; };
+  }, [currentAccount?.id, currentAccount?.role, currentPath, adminRefresh, setClients, setFormTemplates, setNews, setHomepageContent]);
+  React.useEffect(() => {
     if (!currentAccount || currentAccount.role === 'admin' || currentPath !== '/klient') return;
     Promise.allSettled([listMyProjectApplications(), listNotifications()]).then(([applicationsResult, notificationsResult]) => {
       if (applicationsResult.status === 'fulfilled') setProjectApplications(applicationsResult.value);
@@ -9484,6 +9539,7 @@ React.useEffect(() => {
   }, [currentAccount?.id, currentAccount?.role, currentPath]);
 
   const login = (account: AuthAccount) => {
+    setMfaChallenge(null);
     if (account.password) {
       setSessionId(account.id);
       setApiAccount(null);
@@ -9498,24 +9554,39 @@ React.useEffect(() => {
       navigateToPath('/admin');
     }
   };
-  const logout = () => {
-    logoutUser().catch(() => undefined);
+  const logout = async () => {
+    if (apiAccount) {
+      try {
+        await logoutUser();
+      } catch (error) {
+        notify('error', 'Odhlášení se nepodařilo dokončit', error instanceof Error ? error.message : 'Zkuste to znovu.');
+        return;
+      }
+    }
     setApiAccount(null);
     setSessionId(null);
+    setMfaChallenge(null);
     notify('info', 'Odhlášení proběhlo', 'Uživatel byl odhlášen.');
   };
   const registerClient = (account: AuthAccount) => setAccounts((current) => [account, ...current]);
   const loginViaApi = async ({ email, password, role }: LoginRequest) => {
+    const accept = (result: Awaited<ReturnType<typeof loginUser>>) => {
+      if (result.mfa) {
+        setApiAccount(null);
+        setSessionId(null);
+        setMfaChallenge(result.mfa);
+        return null;
+      }
+      return fromApiUser(result.user);
+    };
     try {
-      const user = await loginUser(email, password, role as ApiRole);
-      return fromApiUser(user);
+      return accept(await loginUser(email, password, role as ApiRole));
     } catch (error) {
       if (role === 'client' && error instanceof ApiRequestError && error.status === 403) {
         throw error;
       }
       if (role === 'client' && error instanceof ApiRequestError && [400, 401, 403].includes(error.status)) {
-        const user = await loginUser(email, password, 'admin');
-        return fromApiUser(user);
+        return accept(await loginUser(email, password, 'admin'));
       }
       throw error;
     }
@@ -9633,7 +9704,7 @@ React.useEffect(() => {
     if (currentAccount?.role !== 'admin') return false;
     const localItem = news.find((item) => item.id === newsId);
     if (!localItem) return false;
-    const savedItem = await saveNewsRecord(localItem);
+    const savedItem = await saveNewsRecord({ ...localItem, status: localItem.status || 'published' });
     setNews((current) => current.map((item) => (item.id === newsId ? { ...item, ...savedItem } : item)));
     return true;
   };
@@ -9739,7 +9810,26 @@ React.useEffect(() => {
     .filter((document) => document.category === TRANSPARENCY_DOCUMENT_CATEGORY || document.fileUrl.startsWith('/documents/transparency/'))
     .filter((document, index, list) => list.findIndex((other) => other.fileUrl === document.fileUrl) === index);
   const page =
-    currentPath === '/vyhledavani' ? (
+    mfaChallenge ? (
+      <MfaChallenge
+        enrollmentRequired={mfaChallenge.enrollmentRequired}
+        onComplete={(user) => { login(fromApiUser(user)); notify('success', 'Přihlášení je dokončené', 'Dvoufázové ověření proběhlo úspěšně.'); }}
+        onCancel={async () => {
+          await logoutUser();
+          await cancelMfa();
+          setApiAccount(null);
+          setSessionId(null);
+          setMfaChallenge(null);
+        }}
+      />
+    ) : currentAccount?.role === 'editor' && ['/admin', '/klient'].includes(currentPath) ? (
+      <section className="mfa-section"><div className="mfa-panel">
+        <h1>Zabezpečení účtu redaktora</h1>
+        <p>{currentAccount.email}</p>
+        <AccountSecurity onReauthenticate={() => void logout()} />
+        <button className="button secondary" type="button" onClick={() => void logout()}><LogOut size={17} /> Odhlásit</button>
+      </div></section>
+    ) : currentPath === '/vyhledavani' ? (
       <SearchPage news={news} />
     ) : currentPath === '/co-delame' ? (
       <WorkPage />
@@ -9839,8 +9929,11 @@ React.useEffect(() => {
     ) : currentPath === '/admin' ? (
       currentAccount?.role === 'admin' ? (
         <AdminWorkspace
+          key={currentAccount.id}
+          dataStatus={adminDataStatus}
+          onRefresh={() => setAdminRefresh((current) => current + 1)}
           clients={clients}
-          news={news}
+          news={adminNews ?? news}
           slides={slides}
           homepageContent={homepageContent}
           formTemplates={formTemplates}
@@ -9853,7 +9946,7 @@ React.useEffect(() => {
           emailTemplates={emailTemplates}
           discussion={newsDiscussion}
           onClientsChange={setClients}
-          onNewsChange={setNews}
+          onNewsChange={(update) => setAdminNews((current) => typeof update === 'function' ? update(current ?? news) : update)}
           onSlidesChange={setSlides}
           onHomepageContentChange={setHomepageContent}
           onClientSaveRequest={saveClientViaApi}
@@ -9907,24 +10000,38 @@ React.useEffect(() => {
       />
     );
 
+  if (currentPath === '/admin' && currentAccount?.role === 'admin') {
+    return (
+      <div className="admin-app-shell">
+        <main id="top">{page}</main>
+        <AppModal modal={modal} onClose={() => setModal(null)} />
+      </div>
+    );
+  }
+
   return (
     <>
       <WeatherLeaves />
-      <Header currentPath={currentPath} account={currentAccount} notifications={notifications} onNotify={notify} />
-      <Breadcrumb path={currentPath} />
+      <Header currentPath={isHomePreview ? '/' : currentPath} account={currentAccount} notifications={notifications} onNotify={notify} />
+      <Breadcrumb path={isHomePreview ? '/' : currentPath} />
+      {isHomePreview && <aside className="home-preview-toolbar" aria-label="Ovládání neveřejného náhledu">
+        <strong>Neveřejný náhled</strong>
+        <nav aria-label="Místa návrhu"><a href="#druha-sance">Text</a><a href="#ekonomika-druhe-sance">Karty</a><a href="#partnerstvi">Srdce</a></nav>
+        <a href="/">Původní stránka <ArrowRight size={15} aria-hidden="true" /></a>
+      </aside>}
       <main id="top">
         <RevealFx key={currentPath} className="page-reveal" delay={70}>
           {page}
         </RevealFx>
       </main>
       <AppModal modal={modal} onClose={() => setModal(null)} />
-      <CookieConsent forceOpen={cookieSettingsOpen} inline={Boolean(selectedVideo)} onClose={() => setCookieSettingsOpen(false)} />
+      {!isHomePreview && !isAdminPagePreview && <CookieConsent forceOpen={cookieSettingsOpen} inline={Boolean(selectedVideo)} onClose={() => setCookieSettingsOpen(false)} />}
       <footer className="site-footer">
         <div className="footer-branch" aria-hidden="true">
           <span className="footer-branch-rear" />
         </div>
         <div className="footer-brand-block">
-          <p>REST||ART Integrace</p>
+          <p>{publicSiteSettings.organizationName}</p>
           <span>Druhá šance v praxi. Mentoring, práce, bydlení, stabilizace.</span>
         </div>
         <nav className="footer-nav" aria-label="Textová navigace v patičce">
@@ -9950,6 +10057,8 @@ React.useEffect(() => {
 }
 
 function AdminWorkspace({
+  dataStatus,
+  onRefresh,
   clients,
   news,
   slides,
@@ -9989,6 +10098,8 @@ function AdminWorkspace({
   onLogout,
   onNotify
 }: {
+  dataStatus: AdminDataStatus;
+  onRefresh: () => void;
   clients: ClientRecord[];
   news: NewsItem[];
   slides: HomeSlide[];
@@ -10036,8 +10147,40 @@ function AdminWorkspace({
   onLogout: () => void;
   onNotify: (tone: FeedbackTone, title: string, text?: string) => void;
 }) {
-  const [activeTab, setActiveTab] = React.useState<AdminSection>('dashboard');
+  const { activeTab, contentEditorTab, navigation, selectAdminTab, navigateAdmin } = useAdminNavigation();
+  const [isSubmitting, setIsSubmitting] = React.useState(false);
+  const submitInFlight = React.useRef(false);
+  const guardAdminSubmit = (handler: (event: React.FormEvent) => unknown) => async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (submitInFlight.current) return;
+    if (imageUploadInFlight.current || galleryBusy || restoreBusy) { onNotify('warning', 'Počkejte na dokončení ukládání nebo nahrávání'); return; }
+    submitInFlight.current = true;
+    setIsSubmitting(true);
+    try {
+      await handler(event);
+    } catch (error) {
+      onNotify('error', 'Změnu se nepodařilo uložit', error instanceof Error ? error.message : 'Zkuste to znovu.');
+    } finally {
+      submitInFlight.current = false;
+      setIsSubmitting(false);
+    }
+  };
   const [focusedNewsId, setFocusedNewsId] = React.useState('');
+  const [newsQuery, setNewsQuery] = React.useState('');
+  const [newsStatusFilter, setNewsStatusFilter] = React.useState('all');
+  const filteredNews = news.filter((item) =>
+    (newsStatusFilter === 'all' || (item.status || 'published') === newsStatusFilter) &&
+    `${item.title} ${item.excerpt} ${item.tag || ''}`.toLocaleLowerCase('cs-CZ').includes(newsQuery.trim().toLocaleLowerCase('cs-CZ'))
+  );
+  const [newsPage, setNewsPage] = React.useState(0);
+  const newsPerPage = 4;
+  const newsPageCount = Math.max(1, Math.ceil(filteredNews.length / newsPerPage));
+  const currentNewsPage = Math.min(newsPage, newsPageCount - 1);
+  const newsPageStart = currentNewsPage * newsPerPage;
+  const visibleNews = filteredNews.slice(newsPageStart, newsPageStart + newsPerPage);
+  React.useEffect(() => {
+    setNewsPage((current) => Math.min(current, newsPageCount - 1));
+  }, [newsPageCount]);
   const [focusedActivityId, setFocusedActivityId] = React.useState('');
   const [notificationSearch, setNotificationSearch] = React.useState('');
   const [materialOfferFilter, setMaterialOfferFilter] = React.useState<'all' | ApiMaterialOfferType>('all');
@@ -10067,12 +10210,6 @@ function AdminWorkspace({
           .includes(normalizedMaterialOfferQuery))
   );
   const newMaterialOfferCount = materialOffers.filter((offer) => offer.status === 'new').length;
-  React.useEffect(() => {
-    const tabParam = new URLSearchParams(window.location.search).get('tab') as AdminSection | null;
-    if (tabParam && adminSectionIds.includes(tabParam)) {
-      setActiveTab(tabParam);
-    }
-  }, []);
   React.useEffect(() => {
     if (!selectedMaterialOfferId && materialOffers[0]) setSelectedMaterialOfferId(materialOffers[0].id);
   }, [materialOffers, selectedMaterialOfferId]);
@@ -10190,10 +10327,15 @@ function AdminWorkspace({
     }
   };
   const [clientForm, setClientForm] = React.useState<ClientRecord>(emptyClient);
+  const [isClientFormOpen, setIsClientFormOpen] = React.useState(false);
   const [selectedClientId, setSelectedClientId] = React.useState('');
   const [clientQuery, setClientQuery] = React.useState('');
   const [clientStatusFilter, setClientStatusFilter] = React.useState('all');
   const [clientIdFilter, setClientIdFilter] = React.useState('all');
+  const [mediaQuery, setMediaQuery] = React.useState('');
+  const [mediaCategory, setMediaCategory] = React.useState('all');
+  const [userQuery, setUserQuery] = React.useState('');
+  const [userRoleFilter, setUserRoleFilter] = React.useState('all');
   const [selectedTemplateId, setSelectedTemplateId] = React.useState(formTemplates[0]?.id ?? '');
   const [templateQuery, setTemplateQuery] = React.useState('');
   const [templateCategory, setTemplateCategory] = React.useState('all');
@@ -10206,9 +10348,14 @@ function AdminWorkspace({
     excerpt: '',
     body: '',
     tag: 'Aktuality projektu',
-    imageUrl: ''
+    imageUrl: '',
+    status: 'draft',
+    publishAt: null
   });
   const [isNewsDialogOpen, setIsNewsDialogOpen] = React.useState(false);
+  const [newsEditorSession, setNewsEditorSession] = React.useState(0);
+  const [slideEditorSession, setSlideEditorSession] = React.useState(0);
+  const [homepageEditorSession, setHomepageEditorSession] = React.useState(0);
   const [newsUndoStack, setNewsUndoStack] = React.useState<string[]>([]);
   const newsBodyRef = React.useRef<HTMLTextAreaElement | null>(null);
   const [slideForm, setSlideForm] = React.useState<HomeSlide>({
@@ -10221,11 +10368,62 @@ function AdminWorkspace({
     sortOrder: 170,
     isActive: true
   });
-  const [contentEditorTab, setContentEditorTab] = React.useState<ContentEditorTab>('hero');
+  const [homepageGalleryPage, setHomepageGalleryPage] = React.useState(1);
+  const [galleryQuery, setGalleryQuery] = React.useState('');
   const [homepageContentForm, setHomepageContentForm] = React.useState<HomepageContentItem>(
-    defaultHomepageGallery[0]
+    homepageContent.filter((item) => item.contentType === 'gallery').sort((a, b) => a.sortOrder - b.sortOrder)[0] ?? defaultHomepageGallery[0]
   );
   const [imageUploadBusy, setImageUploadBusy] = React.useState('');
+  const imageUploadRequest = React.useRef(0);
+  const imageUploadInFlight = React.useRef(false);
+  const editorScopes = React.useRef({ news: '', slide: '', homepage: '' });
+  editorScopes.current = {
+    news: JSON.stringify([account.id, newsForm.id, newsEditorSession, isNewsDialogOpen]),
+    slide: JSON.stringify([account.id, slideForm.id, slideEditorSession, activeTab, contentEditorTab]),
+    homepage: JSON.stringify([account.id, homepageContentForm.id, homepageEditorSession, activeTab, contentEditorTab])
+  };
+  const newsDraft = useAdminDraft({ accountId: account.id, entityType: 'news', entityId: newsForm.id || 'new', value: newsForm, serverValue: news.find((item) => item.id === newsForm.id), sessionId: newsEditorSession, onRecover: setNewsForm, enabled: isNewsDialogOpen });
+  const slideDraft = useAdminDraft({ accountId: account.id, entityType: 'slide', entityId: slideForm.id || 'new', value: slideForm, serverValue: slides.find((item) => item.id === slideForm.id), sessionId: slideEditorSession, onRecover: setSlideForm, enabled: activeTab === 'content' && contentEditorTab === 'hero' });
+  const homepageDraft = useAdminDraft({ accountId: account.id, entityType: 'homepage', entityId: homepageContentForm.id || 'new', value: homepageContentForm, serverValue: homepageContent.find((item) => item.id === homepageContentForm.id), sessionId: homepageEditorSession, onRecover: setHomepageContentForm, enabled: activeTab === 'content' && contentEditorTab !== 'hero' });
+  const [composerDirty, setComposerDirty] = React.useState(false);
+  const [galleryBusy, setGalleryBusy] = React.useState(false);
+  const [restoreBusy, setRestoreBusy] = React.useState(false);
+  const currentEditor = React.useRef({ newsForm, slideForm, homepageContentForm, newsDraft, slideDraft, homepageDraft });
+  currentEditor.current = { newsForm, slideForm, homepageContentForm, newsDraft, slideDraft, homepageDraft };
+  React.useEffect(() => {
+    const latest = currentEditor.current;
+    const saved = news.find((item) => item.id === latest.newsForm.id);
+    if (isNewsDialogOpen && latest.newsDraft.ready && saved && !latest.newsDraft.dirty && !latest.newsDraft.recoveryCandidate && JSON.stringify(saved) !== JSON.stringify(latest.newsForm)) {
+      latest.newsDraft.resetBaseline(saved);
+      setNewsForm(saved);
+    }
+  }, [news, isNewsDialogOpen, newsDraft.ready]);
+  React.useEffect(() => {
+    const latest = currentEditor.current;
+    const saved = slides.find((item) => item.id === latest.slideForm.id);
+    if (activeTab === 'content' && contentEditorTab === 'hero' && latest.slideDraft.ready && saved && !latest.slideDraft.dirty && !latest.slideDraft.recoveryCandidate && JSON.stringify(saved) !== JSON.stringify(latest.slideForm)) {
+      latest.slideDraft.resetBaseline(saved);
+      setSlideForm(saved);
+    }
+  }, [slides, activeTab, contentEditorTab, slideDraft.ready]);
+  React.useEffect(() => {
+    const latest = currentEditor.current;
+    const saved = homepageContent.find((item) => item.id === latest.homepageContentForm.id);
+    if (activeTab === 'content' && contentEditorTab !== 'hero' && latest.homepageDraft.ready && saved && !latest.homepageDraft.dirty && !latest.homepageDraft.recoveryCandidate && JSON.stringify(saved) !== JSON.stringify(latest.homepageContentForm)) {
+      latest.homepageDraft.resetBaseline(saved);
+      setHomepageContentForm(saved);
+    }
+  }, [homepageContent, activeTab, contentEditorTab, homepageDraft.ready]);
+  const [composerPreviewRecords, setComposerPreviewRecords] = React.useState<HomepageContentItem[] | null>(null);
+  const confirmEditorLeave = () => {
+    if (galleryBusy || restoreBusy || submitInFlight.current || imageUploadInFlight.current) { onNotify('warning', 'Počkejte na dokončení ukládání nebo nahrávání'); return false; }
+    return newsDraft.confirmLeave() && slideDraft.confirmLeave() && homepageDraft.confirmLeave() && (!composerDirty || window.confirm('Rozpracované bloky nejsou zveřejněné. Přejít jinam a ponechat místní koncept?'));
+  };
+  React.useEffect(() => {
+    const guard = (event: Event) => { if (!confirmEditorLeave()) event.preventDefault(); };
+    window.addEventListener('restart:admin-before-leave', guard);
+    return () => window.removeEventListener('restart:admin-before-leave', guard);
+  });
   const [adminMessage, setAdminMessage] = React.useState('');
   const [adminMessageTone, setAdminMessageTone] = React.useState<FeedbackTone>('info');
   const [adminDialog, setAdminDialog] = React.useState<AdminDialogState | null>(null);
@@ -10277,17 +10475,25 @@ function AdminWorkspace({
   const [codeArchiveKindFilter, setCodeArchiveKindFilter] = React.useState<'all' | CodeArchiveKind>('all');
   const barcodeRef = React.useRef<SVGSVGElement | null>(null);
   const qrCanvasRef = React.useRef<HTMLCanvasElement | null>(null);
-  const [settingsDraft, setSettingsDraft] = useStoredState<AdminSettingsDraft>('restart-admin-settings', {
-    organizationName: 'REST||ART Integrace',
-    primaryColor: 'zelený akcent webu',
-    seoTitle: 'REST||ART Integrace - neziskový projekt druhých šancí',
-    seoDescription: 'Mentoring, práce, bydlení, STREETWISE a stabilizace pro lidi na okraji společnosti.',
-    cookiesMode: 'lišta a správa kategorií aktivní',
-    loginMode: 'aktivní',
-    rolesMode: 'admin, editor, client',
-    passwordResetMode: 'tokenový reset přes API',
-    twoFactorMode: 'další bezpečnostní modul'
+  const { settings: siteSettings, loading: settingsLoading, error: settingsError, saveSettings } = useSiteSettings();
+  const [isSavingSettings, setIsSavingSettings] = React.useState(false);
+  const [settingsDraft, setSettingsDraft] = React.useState<AdminSettingsDraft>({
+    organizationName: siteSettings.organizationName,
+    email: siteSettings.publicContact.email,
+    phone: siteSettings.publicContact.phoneDisplay,
+    seoTitle: siteSettings.seoTitle,
+    seoDescription: siteSettings.seoDescription
   });
+  React.useEffect(() => {
+    setSettingsDraft((current) => ({
+      ...current,
+      organizationName: siteSettings.organizationName,
+      seoTitle: siteSettings.seoTitle,
+      seoDescription: siteSettings.seoDescription,
+      email: siteSettings.publicContact.email,
+      phone: siteSettings.publicContact.phoneDisplay
+    }));
+  }, [siteSettings]);
 
   const selectedClient = clients.find((client) => client.id === selectedClientId) ?? clients[0] ?? null;
   const previousAutofillClientRef = React.useRef<ClientRecord | null>(null);
@@ -10345,6 +10551,7 @@ function AdminWorkspace({
       (clientIdFilter === 'without-id' && !hasOperationalId);
     return matchesQuery && matchesStatus && matchesId;
   });
+  const clientPagination = useAdminPagination(filteredClients, 8, `${clientQuery}|${clientStatusFilter}|${clientIdFilter}`);
   React.useEffect(() => {
     if (activeTab !== 'clients') return;
     if (filteredClients.length === 0) return;
@@ -10373,6 +10580,26 @@ function AdminWorkspace({
         .some((value) => String(value).toLowerCase().includes(query));
     return matchesCategory && matchesQuery;
   });
+  const templatePagination = useAdminPagination(filteredTemplates, 12, `${templateQuery}|${templateCategory}`);
+  const filteredMedia = mediaFiles.filter((item) =>
+    (mediaCategory === 'all' || item.category === mediaCategory) &&
+    `${item.title} ${item.fileName} ${item.altText}`.toLocaleLowerCase('cs-CZ').includes(mediaQuery.trim().toLocaleLowerCase('cs-CZ'))
+  );
+  const mediaPagination = useAdminPagination(filteredMedia, 8, `${mediaQuery}|${mediaCategory}`);
+  const filteredUsers = managedUsers.filter((user) =>
+    (userRoleFilter === 'all' || user.role === userRoleFilter) &&
+    `${user.name} ${user.email} ${user.phone || ''}`.toLocaleLowerCase('cs-CZ').includes(userQuery.trim().toLocaleLowerCase('cs-CZ'))
+  );
+  const userPagination = useAdminPagination(filteredUsers, 8, `${userQuery}|${userRoleFilter}`);
+  const applicationPagination = useAdminPagination(projectApplications, 8);
+  const materialOfferPagination = useAdminPagination(filteredMaterialOffers, 8, `${materialOfferQuery}|${materialOfferFilter}|${materialOfferStatusFilter}`);
+  const archivePagination = useAdminPagination(filteredCodeArchive, 10, `${codeArchiveQuery}|${codeArchiveKindFilter}`);
+  const matchesAdminNotification = (item: NotificationItem) => [
+    item.title, item.body, item.category, item.tone, item.linkHref || '', item.createdAt, item.readAt || '',
+    new Date(item.createdAt).toLocaleString('cs-CZ'), item.readAt ? new Date(item.readAt).toLocaleString('cs-CZ') : ''
+  ].join(' ').toLocaleLowerCase('cs-CZ').includes(notificationSearch.trim().toLocaleLowerCase('cs-CZ'));
+  const activeNotificationPagination = useAdminPagination(notifications.filter((item) => !item.readAt && matchesAdminNotification(item)), 8, notificationSearch);
+  const archivedNotificationPagination = useAdminPagination(notifications.filter((item) => item.readAt && matchesAdminNotification(item)), 8, notificationSearch);
   const selectedClientDocuments = selectedClient
     ? clientDocuments.filter((document) => {
         const lastName = selectedClient.lastName.trim().toLowerCase();
@@ -10677,10 +10904,9 @@ function AdminWorkspace({
         setAdminMessageTone('success');
         setAdminMessage('Klient je uložený v databázi.');
         onNotify('success', 'Klient uložen', `${savedClient.firstName} ${savedClient.lastName} je uložený v databázi.`);
-      } catch {
-        setAdminMessageTone('warning');
-        setAdminMessage('Klient je uložený v aktuální administraci.');
-        onNotify('warning', 'Klient uložen', 'Zkontrolujte stav záznamu později.');
+      } catch (error) {
+        onNotify('error', 'Klienta se nepodařilo uložit', error instanceof Error ? error.message : 'Zkuste to znovu.');
+        return;
       }
     }
     onClientsChange((current) => {
@@ -10691,6 +10917,7 @@ function AdminWorkspace({
     });
     setSelectedClientId(savedClient.id);
     setClientForm(emptyClient);
+    setIsClientFormOpen(false);
     if (!onClientSaveRequest) {
       setAdminMessageTone('success');
       setAdminMessage('Klient je uložený v aktuální administraci.');
@@ -10701,7 +10928,8 @@ function AdminWorkspace({
   const editClient = (client: ClientRecord) => {
     setClientForm({ ...emptyClient, ...client, operationalId: client.operationalId || '' });
     setSelectedClientId(client.id);
-    setActiveTab('clients');
+    setIsClientFormOpen(true);
+    navigateAdmin({ tab: 'clients', clientId: client.id });
     onNotify('info', 'Klient načten k úpravě', `${client.firstName} ${client.lastName}`);
   };
 
@@ -10742,6 +10970,8 @@ function AdminWorkspace({
   };
 
   const openNewsDialog = (item?: NewsItem) => {
+    if (!confirmEditorLeave()) return;
+    setNewsEditorSession((value) => value + 1);
     setNewsForm(
       item ?? {
         id: '',
@@ -10751,17 +10981,21 @@ function AdminWorkspace({
         excerpt: '',
         body: '',
         tag: 'Aktuality projektu',
-        imageUrl: ''
+        imageUrl: '',
+        status: 'draft',
+        publishAt: null
       }
     );
     setIsNewsDialogOpen(true);
     onNotify('info', item ? 'Aktualita načtena k úpravě' : 'Nová aktualita', item?.title ?? 'Můžete začít psát.');
   };
 
-  const closeNewsDialog = () => {
+  const finishNewsDialog = () => {
     setIsNewsDialogOpen(false);
-    setNewsForm({ id: '', title: '', date: todayIso(), excerpt: '', body: '', tag: '', imageUrl: '' });
     setNewsUndoStack([]);
+  };
+  const closeNewsDialog = () => {
+    if (confirmEditorLeave()) finishNewsDialog();
   };
 
   const insertNewsBody = (before: string, after = '', placeholder = '') => {
@@ -10811,6 +11045,10 @@ function AdminWorkspace({
   };
 
   const uploadImageFromComputer = async (file: File, category: string) => {
+    if (imageUploadInFlight.current || submitInFlight.current || galleryBusy || restoreBusy) {
+      onNotify('warning', 'Počkejte na dokončení ukládání nebo nahrávání');
+      return '';
+    }
     if (!file.type.startsWith('image/')) {
       onNotify('warning', 'Soubor není obrázek', 'Vyberte JPG, PNG, WebP, AVIF nebo jiný podporovaný obrázek.');
       return '';
@@ -10819,6 +11057,8 @@ function AdminWorkspace({
       onNotify('warning', 'Nahrávání není dostupné', 'Upload endpoint není právě dostupný.');
       return '';
     }
+    const requestId = ++imageUploadRequest.current;
+    imageUploadInFlight.current = true;
     setImageUploadBusy(category);
     try {
       const uploaded = await onMediaUploadRequest(file, category);
@@ -10828,7 +11068,10 @@ function AdminWorkspace({
       onNotify('error', 'Obrázek se nepodařilo nahrát', error instanceof Error ? error.message : 'Zkuste to prosím znovu.');
       return '';
     } finally {
-      setImageUploadBusy('');
+      if (imageUploadRequest.current === requestId) {
+        imageUploadInFlight.current = false;
+        setImageUploadBusy('');
+      }
     }
   };
 
@@ -10836,16 +11079,18 @@ function AdminWorkspace({
     const file = event.currentTarget.files?.[0];
     event.currentTarget.value = '';
     if (!file) return;
+    const scope = editorScopes.current.news;
     const fileUrl = await uploadImageFromComputer(file, 'news');
-    if (fileUrl) setNewsForm((current) => ({ ...current, imageUrl: fileUrl }));
+    if (fileUrl && editorScopes.current.news === scope) setNewsForm((current) => ({ ...current, imageUrl: fileUrl }));
   };
 
   const uploadNewsBodyImage = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.currentTarget.files?.[0];
     event.currentTarget.value = '';
     if (!file) return;
+    const scope = editorScopes.current.news;
     const fileUrl = await uploadImageFromComputer(file, 'news');
-    if (fileUrl) {
+    if (fileUrl && editorScopes.current.news === scope) {
       insertNewsBody(`<figure><img src="${fileUrl}" alt="" width="1200" height="675" /><figcaption>Popisek obrázku</figcaption></figure>`);
     }
   };
@@ -10854,25 +11099,43 @@ function AdminWorkspace({
     const file = event.currentTarget.files?.[0];
     event.currentTarget.value = '';
     if (!file) return;
+    const scope = editorScopes.current.slide;
     const fileUrl = await uploadImageFromComputer(file, 'hero');
-    if (fileUrl) setSlideForm((current) => ({ ...current, imageUrl: fileUrl }));
+    if (fileUrl && editorScopes.current.slide === scope) setSlideForm((current) => ({ ...current, imageUrl: fileUrl }));
   };
 
   const uploadHomepageContentImage = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.currentTarget.files?.[0];
     event.currentTarget.value = '';
     if (!file) return;
+    const scope = editorScopes.current.homepage;
     const fileUrl = await uploadImageFromComputer(file, 'gallery');
-    if (fileUrl) setHomepageContentForm((current) => ({ ...current, imageUrl: fileUrl }));
+    if (fileUrl && editorScopes.current.homepage === scope) setHomepageContentForm((current) => ({ ...current, imageUrl: fileUrl }));
   };
 
   const saveNews = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!newsForm.title.trim()) return;
+    const action = (event.nativeEvent as SubmitEvent).submitter?.getAttribute('data-news-action') || 'draft';
+    if (action !== 'draft' && !newsForm.excerpt.trim()) {
+      onNotify('warning', 'Doplňte krátký text', 'Pro zveřejnění je potřeba nadpis a krátký text aktuality.');
+      return;
+    }
+    if (action === 'scheduled' && (!newsForm.publishAt || new Date(newsForm.publishAt).getTime() <= Date.now())) {
+      onNotify('warning', 'Vyberte budoucí termín zveřejnění');
+      return;
+    }
+    const sentForm = newsForm;
+    const sentScope = editorScopes.current.news;
+    const selectedDate = newsForm.date || todayIso();
+    const datedPublication = `${selectedDate}T00:00:00.000Z`;
+    const immediatePublication = Date.parse(datedPublication) > Date.now() ? new Date().toISOString() : newsForm.publishAt && Date.parse(newsForm.publishAt) <= Date.now() && newsForm.publishAt.slice(0, 10) === selectedDate ? newsForm.publishAt : datedPublication;
     const id = newsForm.id || crypto.randomUUID();
     let nextItem: NewsItem = {
       ...newsForm,
       id,
+      status: action === 'published' ? 'published' : action === 'scheduled' ? 'scheduled' : 'draft',
+      publishAt: action === 'published' ? immediatePublication : newsForm.publishAt || datedPublication,
       slug: slugifyPathSegment(newsForm.slug || newsForm.title),
       date: newsForm.date || todayIso(),
       body: cleanNewsHtml(newsForm.body || '', newsForm.title || 'Obrázek k aktualitě'),
@@ -10884,11 +11147,10 @@ function AdminWorkspace({
         nextItem = { ...savedItem, body: savedItem.body || '' };
         setAdminMessageTone('success');
         setAdminMessage('Aktualita je uložená v databázi.');
-        onNotify('success', 'Aktualita uložena', nextItem.title);
-      } catch {
-        setAdminMessageTone('warning');
-        setAdminMessage('Aktualita je uložená v aktuální administraci.');
-        onNotify('warning', 'Aktualita uložena', 'Zkontrolujte stav záznamu později.');
+        onNotify('success', action === 'published' ? 'Aktualita zveřejněna' : action === 'scheduled' ? 'Zveřejnění naplánováno' : 'Koncept uložen', nextItem.title);
+      } catch (error) {
+        onNotify('error', 'Aktualitu se nepodařilo uložit', error instanceof Error ? error.message : 'Zkuste to znovu.');
+        return;
       }
     }
     onNewsChange((current) => {
@@ -10898,7 +11160,15 @@ function AdminWorkspace({
         : [nextItem, ...current];
       return updated.sort((left, right) => right.date.localeCompare(left.date));
     });
-    closeNewsDialog();
+    const latestNewsForm = currentEditor.current.newsForm;
+    if (editorScopes.current.news === sentScope && latestNewsForm !== sentForm) {
+      newsDraft.markSaved(nextItem);
+      setNewsForm({ ...latestNewsForm, id: nextItem.id, version: nextItem.version, updatedAt: nextItem.updatedAt, hasPublishedVersion: nextItem.hasPublishedVersion });
+      onNotify('info', 'Další úpravy zůstaly v editoru', 'Uložena byla odeslaná verze; novější změny ještě nejsou na serveru.');
+    } else {
+      newsDraft.markSaved(sentForm);
+      if (currentEditor.current.newsForm === sentForm) finishNewsDialog();
+    }
     if (!onNewsSaveRequest) {
       setAdminMessageTone('success');
       setAdminMessage('Aktualita je uložená v aktuální administraci.');
@@ -10926,7 +11196,7 @@ function AdminWorkspace({
       }
     }
     onNewsChange((current) => current.filter((newsItem) => newsItem.id !== item.id));
-    if (newsForm.id === item.id) closeNewsDialog();
+    if (newsForm.id === item.id) { newsDraft.discardDraft(); finishNewsDialog(); }
     if (removedFromDatabase) {
       setAdminMessageTone('success');
       setAdminMessage('Aktualita byla smazána z databáze.');
@@ -10944,6 +11214,8 @@ function AdminWorkspace({
       onNotify('warning', 'Hero slide není kompletní', 'Vyplňte nadpis, text a obrázek.');
       return;
     }
+    const sentForm = slideForm;
+    const sentScope = editorScopes.current.slide;
     const id = slideForm.id || crypto.randomUUID();
     let nextItem = { ...slideForm, id };
     if (onSlideSaveRequest) {
@@ -10952,10 +11224,9 @@ function AdminWorkspace({
         setAdminMessageTone('success');
         setAdminMessage('Slide je uložený v databázi.');
         onNotify('success', 'Slide uložen', nextItem.title);
-      } catch {
-        setAdminMessageTone('warning');
-        setAdminMessage('Slide je uložený v aktuální administraci.');
-        onNotify('warning', 'Slide uložen', 'Zkontrolujte stav záznamu později.');
+      } catch (error) {
+        onNotify('error', 'Slide se nepodařilo uložit', error instanceof Error ? error.message : 'Zkuste to znovu.');
+        return;
       }
     }
     onSlidesChange((current) => {
@@ -10965,7 +11236,16 @@ function AdminWorkspace({
         : [...current, nextItem];
       return updated.sort((left, right) => left.sortOrder - right.sortOrder);
     });
-    setSlideForm({
+    const latestSlideForm = currentEditor.current.slideForm;
+    if (editorScopes.current.slide === sentScope && latestSlideForm !== sentForm) {
+      slideDraft.markSaved(nextItem);
+      setSlideForm({ ...latestSlideForm, id: nextItem.id, version: nextItem.version, updatedAt: nextItem.updatedAt });
+      onNotify('info', 'Další úpravy zůstaly v editoru', 'Uložena byla odeslaná verze; novější změny ještě nejsou na serveru.');
+    } else {
+      slideDraft.markSaved(sentForm);
+      if (currentEditor.current.slideForm === sentForm) {
+        setSlideEditorSession((value) => value + 1);
+        setSlideForm({
       id: '',
       title: '',
       subtitle: '',
@@ -10974,7 +11254,9 @@ function AdminWorkspace({
       ctaHref: '/kontakt',
       sortOrder: Math.max(0, ...slides.map((slide) => slide.sortOrder)) + 10,
       isActive: true
-    });
+        });
+      }
+    }
     if (!onSlideSaveRequest) {
       setAdminMessageTone('success');
       setAdminMessage('Slide je uložený v aktuální administraci.');
@@ -10992,13 +11274,14 @@ function AdminWorkspace({
       onNotify('warning', 'Fotografie chybí', 'Vyberte obrázek z médií nebo jej nahrajte z počítače.');
       return;
     }
+    const sentForm = homepageContentForm;
+    const sentScope = editorScopes.current.homepage;
     const id =
       homepageContentForm.id ||
       (homepageContentForm.contentType === 'gallery' ? `gallery-${crypto.randomUUID()}` : crypto.randomUUID());
     let nextItem: HomepageContentItem = {
       ...homepageContentForm,
-      id,
-      updatedAt: new Date().toISOString()
+      id
     };
     if (onHomepageContentSaveRequest) {
       try {
@@ -11020,8 +11303,53 @@ function AdminWorkspace({
         : [...current, nextItem];
       return updated.sort((left, right) => left.sortOrder - right.sortOrder);
     });
-    setHomepageContentForm(nextItem);
+    const latestHomepageForm = currentEditor.current.homepageContentForm;
+    if (editorScopes.current.homepage === sentScope && latestHomepageForm !== sentForm) {
+      homepageDraft.markSaved(nextItem);
+      setHomepageContentForm({ ...latestHomepageForm, id: nextItem.id, version: nextItem.version, updatedAt: nextItem.updatedAt });
+      onNotify('info', 'Další úpravy zůstaly v editoru', 'Uložena byla odeslaná verze; novější změny ještě nejsou na serveru.');
+    } else {
+      homepageDraft.markSaved(sentForm);
+      if (currentEditor.current.homepageContentForm === sentForm) {
+        homepageDraft.resetBaseline(nextItem);
+        setHomepageContentForm(nextItem);
+      }
+    }
+    if (nextItem.contentType === 'gallery') {
+      const exists = homepageGalleryItems.some((item) => item.id === nextItem.id);
+      const savedGalleryItems = exists
+        ? homepageGalleryItems.map((item) => (item.id === nextItem.id ? nextItem : item))
+        : [...homepageGalleryItems, nextItem];
+      savedGalleryItems.sort((left, right) => left.sortOrder - right.sortOrder);
+      const savedGalleryIndex = savedGalleryItems.findIndex((item) => item.id === nextItem.id);
+      setHomepageGalleryPage(Math.floor(savedGalleryIndex / homepageGalleryPageSize) + 1);
+    }
   };
+
+  const persistHomepageRecord = async (item: HomepageContentItem) => {
+    if (!onHomepageContentSaveRequest) throw new Error('Ukládání na server není dostupné.');
+    const formAtStart = currentEditor.current.homepageContentForm;
+    const saved = await onHomepageContentSaveRequest(item);
+    onHomepageContentChange((current) => [...current.filter((record) => record.id !== saved.id), saved].sort((a, b) => a.sortOrder - b.sortOrder));
+    const latest = currentEditor.current;
+    if (saved.id === latest.homepageContentForm.id && latest.homepageContentForm === formAtStart && !latest.homepageDraft.dirty) {
+      latest.homepageDraft.resetBaseline(saved);
+      setHomepageContentForm(saved);
+    }
+    return saved;
+  };
+
+  const workingPreviewRecords = React.useMemo(() => {
+    const records = composerPreviewRecords ?? homepageContent;
+    if (activeTab !== 'content' || contentEditorTab === 'hero' || !homepageDraft.dirty) return records;
+    const item = { ...homepageContentForm, id: homepageContentForm.id || 'admin-preview-gallery' };
+    return [...records.filter((record) => record.id !== item.id), item];
+  }, [composerPreviewRecords, homepageContent, activeTab, contentEditorTab, homepageDraft.dirty, homepageContentForm]);
+  const workingPreviewSlides = React.useMemo(() => {
+    if (activeTab !== 'content' || contentEditorTab !== 'hero' || !slideDraft.dirty) return slides;
+    const item = { ...slideForm, id: slideForm.id || 'admin-preview-slide' };
+    return [...slides.filter((record) => record.id !== item.id), item].sort((a, b) => a.sortOrder - b.sortOrder);
+  }, [activeTab, contentEditorTab, slideDraft.dirty, slideForm, slides]);
 
   const updateClientField = (field: keyof ClientRecord, value: string) => {
     setClientForm((current) => ({ ...current, [field]: value }));
@@ -11620,10 +11948,24 @@ function AdminWorkspace({
     onNotify('success', 'Archiv exportován', `${rows.length} záznamů v CSV.`);
   };
 
-  const saveSettingsDialog = (event: React.FormEvent) => {
+  const saveSettingsDialog = async (event: React.FormEvent) => {
     event.preventDefault();
-    setAdminDialog(null);
-    onNotify('success', 'Nastavení uloženo', 'Hodnoty administrace byly aktualizované.');
+    if (isSavingSettings) return;
+    setIsSavingSettings(true);
+    try {
+      await saveSettings({
+        organizationName: settingsDraft.organizationName,
+        seoTitle: settingsDraft.seoTitle,
+        seoDescription: settingsDraft.seoDescription,
+        publicContact: { email: settingsDraft.email, phone: settingsDraft.phone }
+      });
+      setAdminDialog(null);
+      onNotify('success', 'Nastavení webu uloženo', 'Veřejné kontakty a základní údaje jsou uložené v databázi.');
+    } catch (error) {
+      onNotify('error', 'Nastavení se nepodařilo uložit', error instanceof Error ? error.message : 'Zkuste to znovu.');
+    } finally {
+      setIsSavingSettings(false);
+    }
   };
 
   const markNotificationReadQuietly = async (notification: NotificationItem) => {
@@ -11636,7 +11978,7 @@ function AdminWorkspace({
   };
 
   const focusAdminTarget = (target: AdminActivityTarget, label: string) => {
-    setActiveTab(target.tab);
+    navigateAdmin(target);
     if (target.clientId) {
       const client = clients.find((item) => item.id === target.clientId);
       if (client) {
@@ -11646,6 +11988,8 @@ function AdminWorkspace({
     }
     if (target.newsId) {
       setFocusedNewsId(target.newsId);
+      const newsIndex = news.findIndex((item) => item.id === target.newsId);
+      if (newsIndex >= 0) setNewsPage(Math.floor(newsIndex / newsPerPage));
       window.setTimeout(() => {
         const selector = `[data-news-id="${target.newsId?.replace(/"/g, '\\"')}"]`;
         document.querySelector(selector)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
@@ -11709,18 +12053,16 @@ function AdminWorkspace({
     );
   };
 
-  const selectAdminTab = (tab: AdminSection) => {
-    setActiveTab(tab);
-  };
-
   const selectClientForForm = (clientId: string) => {
     setSelectedClientId(clientId);
+    navigateAdmin({ tab: 'forms', clientId, templateId: selectedTemplateId });
     const client = clients.find((item) => item.id === clientId);
     if (client) onNotify('info', 'Klient vybrán', `${client.firstName} ${client.lastName}`);
   };
 
   const selectTemplateForForm = (templateId: string) => {
     setSelectedTemplateId(templateId);
+    navigateAdmin({ tab: 'forms', clientId: selectedClientId, templateId });
     const template = formTemplates.find((item) => item.id === templateId);
     if (template) onNotify('info', 'Šablona vybrána', template.title);
   };
@@ -11730,13 +12072,15 @@ function AdminWorkspace({
   };
 
   const editSlide = (item: HomeSlide) => {
+    if (!confirmEditorLeave() || !navigateAdmin({ tab: 'content', contentTab: 'hero' }, { skipGuard: true })) return;
+    setSlideEditorSession((value) => value + 1);
     setSlideForm(item);
-    setContentEditorTab('hero');
-    selectAdminTab('content');
     onNotify('info', 'Slide načten k úpravě', item.title);
   };
 
   const newSlide = () => {
+    if (!confirmEditorLeave() || !navigateAdmin({ tab: 'content', contentTab: 'hero' }, { skipGuard: true })) return;
+    setSlideEditorSession((value) => value + 1);
     setSlideForm({
       id: '',
       title: '',
@@ -11747,18 +12091,19 @@ function AdminWorkspace({
       sortOrder: Math.max(0, ...slides.map((slide) => slide.sortOrder)) + 10,
       isActive: true
     });
-    setContentEditorTab('hero');
-    selectAdminTab('content');
     onNotify('info', 'Nový hero slide', 'Formulář je připravený.');
   };
 
   const editHomepageContent = (item: HomepageContentItem) => {
+    if (!confirmEditorLeave() || !navigateAdmin({ tab: 'content', contentTab: item.contentType === 'gallery' ? 'gallery' : 'sections' }, { skipGuard: true })) return;
+    setHomepageEditorSession((value) => value + 1);
     setHomepageContentForm(item);
-    setContentEditorTab(item.contentType === 'gallery' ? 'gallery' : 'sections');
-    selectAdminTab('content');
   };
 
   const newHomepageGalleryItem = () => {
+    if (!confirmEditorLeave() || !navigateAdmin({ tab: 'content', contentTab: 'gallery' }, { skipGuard: true })) return;
+    setHomepageEditorSession((value) => value + 1);
+    setGalleryQuery('');
     setHomepageContentForm({
       id: '',
       contentType: 'gallery',
@@ -11776,12 +12121,13 @@ function AdminWorkspace({
       isActive: true,
       updatedAt: ''
     });
-    setContentEditorTab('gallery');
   };
 
   const selectContentEditorTab = (tab: ContentEditorTab) => {
-    setContentEditorTab(tab);
+    if (tab === contentEditorTab && activeTab === 'content') return;
+    if (!confirmEditorLeave() || !navigateAdmin({ tab: 'content', contentTab: tab }, { skipGuard: true })) return;
     if (tab === 'gallery' && homepageContentForm.contentType !== 'gallery') {
+      setHomepageEditorSession((value) => value + 1);
       setHomepageContentForm(
         homepageContent
           .filter((item) => item.contentType === 'gallery')
@@ -11789,6 +12135,7 @@ function AdminWorkspace({
       );
     }
     if (tab === 'sections' && homepageContentForm.contentType !== 'section') {
+      setHomepageEditorSession((value) => value + 1);
       setHomepageContentForm(
         homepageContent
           .filter((item) => item.contentType === 'section')
@@ -11797,10 +12144,69 @@ function AdminWorkspace({
     }
   };
 
+  React.useEffect(() => {
+    setAdminDialog(null);
+    setIsNewsDialogOpen(false);
+  }, [activeTab]);
+  React.useEffect(() => {
+    setFocusedNewsId(navigation.newsId || '');
+    if (navigation.clientId) {
+      setSelectedClientId(navigation.clientId);
+      const index = filteredClients.findIndex((item) => item.id === navigation.clientId);
+      if (index >= 0) clientPagination.setPage(Math.floor(index / 8));
+    }
+    if (navigation.newsId) {
+      setNewsQuery('');
+      const index = news.findIndex((item) => item.id === navigation.newsId);
+      if (index >= 0) setNewsPage(Math.floor(index / newsPerPage));
+    }
+    if (navigation.userId) {
+      const user = managedUsers.find((item) => item.id === navigation.userId);
+      if (user) { setManagedUserForm(user); setAdminDialog({ type: 'user', user }); }
+    }
+    if (navigation.materialOfferId) setSelectedMaterialOfferId(navigation.materialOfferId);
+    if (navigation.templateId) setSelectedTemplateId(navigation.templateId);
+  }, [navigation, clients.length, news.length, managedUsers.length]);
+  React.useEffect(() => {
+    const contentType = contentEditorTab === 'gallery' ? 'gallery' : 'section';
+    if (contentEditorTab === 'hero' || homepageContentForm.contentType === contentType) return;
+    const first = homepageContent.find((item) => item.contentType === contentType);
+    if (first) setHomepageContentForm(first);
+  }, [contentEditorTab, homepageContent]);
+
+  const createClient = () => {
+    setClientForm(emptyClient);
+    setIsClientFormOpen(true);
+    navigateAdmin({ tab: 'clients' });
+  };
+  const adminActions: Partial<Record<AdminSection, { label: string; action: () => void }>> = {
+    dashboard: { label: 'Nový klient', action: createClient },
+    clients: { label: 'Nový klient', action: createClient },
+    news: { label: 'Nová aktualita', action: () => openNewsDialog() },
+    content: contentEditorTab === 'gallery'
+      ? { label: 'Nový snímek', action: newHomepageGalleryItem }
+      : contentEditorTab === 'hero' ? { label: 'Nový slide', action: newSlide } : undefined,
+    media: { label: 'Nové médium', action: () => openMediaDialog() },
+    notifications: { label: 'Nová notifikace', action: () => openNotificationDialog() },
+    settings: { label: 'Upravit profil organizace', action: () => setAdminDialog({ type: 'settings', section: 'organization' }) }
+  };
+  const adminAction = adminActions[activeTab];
   const currentAdminNav = adminNavItems.find((item) => item.id === activeTab) ?? adminNavItems[0];
   const homepageGalleryItems = homepageContent
     .filter((item) => item.contentType === 'gallery')
     .sort((left, right) => left.sortOrder - right.sortOrder);
+  const filteredGalleryItems = homepageGalleryItems.filter((item) => `${item.title} ${item.label} ${item.body}`.toLocaleLowerCase('cs-CZ').includes(galleryQuery.trim().toLocaleLowerCase('cs-CZ')));
+  const homepageGalleryPageSize = 4;
+  const homepageGalleryPageCount = Math.max(1, Math.ceil(filteredGalleryItems.length / homepageGalleryPageSize));
+  const currentHomepageGalleryPage = Math.min(Math.max(1, homepageGalleryPage), homepageGalleryPageCount);
+  const homepageGalleryPageStart = (currentHomepageGalleryPage - 1) * homepageGalleryPageSize;
+  const paginatedHomepageGalleryItems = filteredGalleryItems.slice(
+    homepageGalleryPageStart,
+    homepageGalleryPageStart + homepageGalleryPageSize
+  );
+  React.useEffect(() => {
+    setHomepageGalleryPage((page) => Math.min(Math.max(1, page), homepageGalleryPageCount));
+  }, [homepageGalleryPageCount]);
   const homepageSectionItems = homepageContent
     .filter((item) => item.contentType === 'section')
     .sort((left, right) => left.sortOrder - right.sortOrder);
@@ -11891,20 +12297,34 @@ function AdminWorkspace({
     .slice(0, 4);
 
   return (
-    <section className="admin-section" id="admin">
-      <div className="workspace-layout admin-workspace">
-        <WorkspaceSidebar title="Admin menu" items={adminNavItems} active={activeTab} onSelect={selectAdminTab} />
+    <OnceLayoutProvider><section className="admin-section" id="admin" aria-busy={isSubmitting || galleryBusy || restoreBusy || Boolean(imageUploadBusy)}>
+      {(isSubmitting || galleryBusy || restoreBusy || imageUploadBusy) && <p className="form-help" role="status">Probíhá ukládání nebo nahrávání. Počkejte na dokončení.</p>}
+      <div className="workspace-layout admin-workspace" inert={isSubmitting || galleryBusy || restoreBusy || Boolean(imageUploadBusy)}>
+        <AdminSidebar
+          active={activeTab}
+          activeContentTab={contentEditorTab}
+          onContentTabSelect={selectContentEditorTab}
+          counts={{ clients: clients.length, news: news.length, media: mediaFiles.length, forms: formTemplates.length, users: managedUsers.length, notifications: unreadNotifications.length, materialOffers: newMaterialOfferCount }}
+          onSelect={selectAdminTab}
+          account={account}
+          onLogout={() => { if (confirmEditorLeave()) onLogout(); }}
+        />
         <div className="workspace-main">
           <WorkspaceTopbar
             title={currentAdminNav.label}
             text={currentAdminNav.text}
             account={account}
             badge="Administrace"
-            onLogout={onLogout}
+            onLogout={() => { if (confirmEditorLeave()) onLogout(); }}
+            showSessionControls={false}
             notificationCount={notifications.filter((notification) => !notification.readAt).length}
             onNotificationsClick={() => selectAdminTab('notifications')}
-            quickAction={<button className="button primary" type="button" onClick={() => selectAdminTab('clients')}><Plus size={18} /> Nový klient</button>}
+            quickAction={adminAction && <button className="button primary" type="button" disabled={isSubmitting || (activeTab === 'settings' && settingsLoading)} onClick={adminAction.action}><Plus size={18} /> {adminAction.label}</button>}
           />
+          {activeTab !== 'designSystem' && <div className="admin-data-status" role="status">
+            <span>{dataStatus.loading ? 'Načítám data…' : dataStatus.errors.length ? `Nepodařilo se načíst: ${dataStatus.errors.join(', ')}.` : `Data aktualizována ${dataStatus.updatedAt ? new Date(dataStatus.updatedAt).toLocaleTimeString('cs-CZ') : ''}`}</span>
+            <button className="button secondary" type="button" disabled={dataStatus.loading} onClick={onRefresh}><RotateCcw size={15} /> Obnovit data</button>
+          </div>}
           {adminMessage && (
             <Feedback
               className="admin-message"
@@ -11915,7 +12335,6 @@ function AdminWorkspace({
               onClose={() => setAdminMessage('')}
             />
           )}
-          <SectionDivider>{currentAdminNav.label}</SectionDivider>
 
         {activeTab === 'dashboard' && (
           <div className="admin-grid dashboard-grid">
@@ -12041,10 +12460,7 @@ function AdminWorkspace({
                   <button
                     key={slide.id}
                     type="button"
-                    onClick={() => {
-                      setSlideForm(slide);
-                      selectAdminTab('content');
-                    }}
+                    onClick={() => editSlide(slide)}
                     style={{
                       display: 'grid',
                       gridTemplateColumns: 'auto 1fr auto',
@@ -12065,7 +12481,12 @@ function AdminWorkspace({
                   </button>
                 ))}
                 {activeSlides.length > 4 && (
-                  <button className="button secondary" type="button" onClick={() => selectAdminTab('content')} style={{ justifyContent: 'center' }}>
+                  <button
+                    className="button secondary"
+                    type="button"
+                    onClick={() => navigateAdmin({ tab: 'content', contentTab: 'hero' })}
+                    style={{ justifyContent: 'center' }}
+                  >
                     Zobrazit všech {activeSlides.length} bannerů
                   </button>
                 )}
@@ -12156,7 +12577,7 @@ function AdminWorkspace({
             <article className="admin-card">
               <h3>Rychlé akce</h3>
               <div className="quick-action-grid">
-                <button type="button" onClick={() => selectAdminTab('clients')}>Registrovat klienta</button>
+                <button type="button" onClick={createClient}>Registrovat klienta</button>
                 <button type="button" onClick={() => selectAdminTab('news')}>Vytvořit aktualitu</button>
                 <button type="button" onClick={() => selectAdminTab('forms')}>Tiskový formulář</button>
                 <button type="button" onClick={() => selectAdminTab('tools')}>Tools</button>
@@ -12183,12 +12604,15 @@ function AdminWorkspace({
 
         {activeTab === 'clients' && (
           <div className="admin-grid clients-admin-grid">
-            <form className="admin-card" onSubmit={saveClient}>
-              <h3>{clientForm.id ? 'Upravit klienta' : 'Registrovat klienta'}</h3>
+            {isClientFormOpen && <form className="admin-card client-editor" onSubmit={guardAdminSubmit(saveClient)}>
+              <div className="admin-card-header">
+                <h3>{clientForm.id ? 'Upravit klienta' : 'Registrovat klienta'}</h3>
+                <button className="icon-tool" type="button" aria-label="Zavřít formulář klienta" onClick={() => setIsClientFormOpen(false)}><X size={18} /></button>
+              </div>
               <div className="form-grid two">
                 <label>
                   Jméno
-                  <input value={clientForm.firstName} onChange={(event) => updateClientField('firstName', event.target.value)} required />
+                  <input value={clientForm.firstName} onChange={(event) => updateClientField('firstName', event.target.value)} required autoFocus />
                 </label>
                 <label>
                   Příjmení
@@ -12288,7 +12712,7 @@ function AdminWorkspace({
                   Vyčistit
                 </button>
               </div>
-            </form>
+            </form>}
 
             <div className="admin-card">
               <div className="admin-card-header">
@@ -12328,12 +12752,12 @@ function AdminWorkspace({
               <div className="client-list">
                 {clients.length === 0 && <p className="empty-note">Zatím není uložený žádný klient.</p>}
                 {clients.length > 0 && filteredClients.length === 0 && <p className="empty-note">Žádný klient neodpovídá zvolenému filtru.</p>}
-                {filteredClients.map((client) => (
+                {clientPagination.items.map((client) => (
                   <button
                     key={client.id}
                     type="button"
                     className={`${client.operationalId ? 'has-operational-id' : 'missing-operational-id'} ${client.id === clientPanelClient?.id ? 'is-selected' : ''}`}
-                    onClick={() => editClient(client)}
+                    onClick={() => navigateAdmin({ tab: 'clients', clientId: client.id })}
                   >
                     <strong>
                       {client.firstName} {client.lastName}
@@ -12348,6 +12772,7 @@ function AdminWorkspace({
                   </button>
                 ))}
               </div>
+              <AdminPagination pagination={clientPagination} label="klientů" />
             </div>
 
             <aside className="admin-card client-detail-card">
@@ -12469,7 +12894,7 @@ function AdminWorkspace({
                 </div>
                 <div className="template-library" aria-label="Knihovna tiskových šablon">
                   {filteredTemplates.length === 0 && <p className="empty-note">Žádná šablona neodpovídá filtru.</p>}
-                  {filteredTemplates.map((template) => (
+                  {templatePagination.items.map((template) => (
                     <button
                       key={template.id}
                       type="button"
@@ -12482,6 +12907,7 @@ function AdminWorkspace({
                     </button>
                   ))}
                 </div>
+                <AdminPagination pagination={templatePagination} label="formulářů" />
               </div>
 
               <div className="admin-card">
@@ -12820,7 +13246,7 @@ function AdminWorkspace({
               <div className="code-archive-table">
                 {codeArchive.length === 0 && <p className="empty-note">Archiv je zatím prázdný. Uložte kód z Tools nebo nahrajte CSV.</p>}
                 {codeArchive.length > 0 && filteredCodeArchive.length === 0 && <p className="empty-note">Žádný kód neodpovídá zvolenému filtru.</p>}
-                {filteredCodeArchive.map((entry) => {
+                {archivePagination.items.map((entry) => {
                   const CodeIcon = entry.kind === 'barcode' ? Barcode : QrCode;
                   return (
                     <div className="code-archive-row" key={entry.id}>
@@ -12847,6 +13273,7 @@ function AdminWorkspace({
                   );
                 })}
               </div>
+              <AdminPagination pagination={archivePagination} label="archivu kódů" />
             </article>
           </div>
         )}
@@ -12857,21 +13284,24 @@ function AdminWorkspace({
               <div className="admin-card-header">
                 <div>
                   <h3>Aktuality</h3>
-                  <p className="form-help">Editor publikovaných zpráv, médií a vložených videí.</p>
+                  <p className="form-help">Koncepty, naplánované a zveřejněné aktuality.</p>
                 </div>
-                <button className="icon-tool tooltip-link primary" type="button" data-tooltip="Nová aktualita" aria-label="Nová aktualita" onClick={() => openNewsDialog()}>
-                  <Plus size={18} />
-                </button>
               </div>
               <div className="news-admin-list">
+                <label className="admin-record-search">Vyhledat aktualitu<input type="search" value={newsQuery} onChange={(event) => { setNewsQuery(event.target.value); setNewsPage(0); }} placeholder="Nadpis, rubrika nebo text" /></label>
+                <label>Stav zveřejnění<select value={newsStatusFilter} onChange={(event) => { setNewsStatusFilter(event.target.value); setNewsPage(0); }}><option value="all">Všechny aktuality</option><option value="draft">Koncepty</option><option value="scheduled">Naplánované</option><option value="published">Zveřejněné</option></select></label>
                 {news.length === 0 && <p className="empty-note">Zatím není uložená žádná aktualita.</p>}
-                {news.map((item) => (
+                {news.length > 0 && filteredNews.length === 0 && <p className="empty-note">Žádná aktualita neodpovídá hledání.</p>}
+                {visibleNews.map((item) => (
                   <article key={item.id} className={`news-admin-row ${focusedNewsId === item.id ? 'is-targeted' : ''}`} data-news-id={item.id}>
                     <button className="news-admin-main" type="button" onClick={() => editNews(item)}>
-                      <time dateTime={item.date}>{new Date(item.date).toLocaleDateString('cs-CZ')}</time>
-                      {item.tag && <em className="news-tag">{item.tag}</em>}
-                      <strong>{item.title}</strong>
-                      <span>{item.excerpt}</span>
+                      <span className="news-admin-meta">
+                        <time dateTime={item.date}>{new Date(item.date).toLocaleDateString('cs-CZ')}</time>
+                        {item.tag && <em className="news-tag">{item.tag}</em>}
+                        <Badge tone={item.status === 'draft' ? 'warning' : item.status === 'scheduled' ? 'info' : 'success'}>{newsPublicationLabel(item)}{item.hasPublishedVersion && item.status !== 'published' ? ' · původní verze na webu' : ''}</Badge>
+                      </span>
+                      <strong className="news-admin-title">{item.title}</strong>
+                      <span className="news-admin-excerpt">{item.excerpt}</span>
                     </button>
                     <div className="news-row-actions" aria-label={`Akce pro aktualitu ${item.title}`}>
                       <AdminContextMenu
@@ -12896,6 +13326,47 @@ function AdminWorkspace({
                   </article>
                 ))}
               </div>
+              {filteredNews.length > 0 && (
+                <p className="form-help" role="status">
+                  Zobrazeno {newsPageStart + 1}–{newsPageStart + visibleNews.length} z {filteredNews.length}
+                </p>
+              )}
+              {newsPageCount > 1 && (
+                <nav className="news-pagination admin-list-pagination" aria-label="Stránkování aktualit">
+                  <button
+                    className="pagination-btn"
+                    type="button"
+                    aria-label="Předchozí strana"
+                    disabled={currentNewsPage === 0}
+                    onClick={() => setNewsPage(currentNewsPage - 1)}
+                  >
+                    <ChevronLeft size={18} />
+                  </button>
+                  <div className="pagination-numbers">
+                    {Array.from({ length: newsPageCount }, (_, page) => (
+                      <button
+                        key={page}
+                        className={`pagination-number ${currentNewsPage === page ? 'active' : ''}`}
+                        type="button"
+                        aria-label={`Strana ${page + 1}`}
+                        aria-current={currentNewsPage === page ? 'page' : undefined}
+                        onClick={() => setNewsPage(page)}
+                      >
+                        {page + 1}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    className="pagination-btn"
+                    type="button"
+                    aria-label="Následující strana"
+                    disabled={currentNewsPage === newsPageCount - 1}
+                    onClick={() => setNewsPage(currentNewsPage + 1)}
+                  >
+                    <ChevronLeft size={18} style={{ transform: 'scaleX(-1)' }} />
+                  </button>
+                </nav>
+              )}
             </div>
 
             <div className="admin-card">
@@ -12928,7 +13399,7 @@ function AdminWorkspace({
 
             {isNewsDialogOpen && (
               <div className="editor-backdrop" role="presentation" onMouseDown={closeNewsDialog}>
-                <form className="news-editor-dialog" role="dialog" aria-modal="true" aria-label="Editor aktuality" onSubmit={saveNews} onMouseDown={(event) => event.stopPropagation()}>
+                <form className="news-editor-dialog" role="dialog" aria-modal="true" aria-label="Editor aktuality" onSubmit={guardAdminSubmit(saveNews)} onMouseDown={(event) => event.stopPropagation()}>
                   <div className="editor-titlebar">
                     <div>
                       <h3>{newsForm.id ? 'Upravit aktualitu' : 'Nová aktualita'}</h3>
@@ -12955,6 +13426,8 @@ function AdminWorkspace({
                     </div>
                   </div>
 
+                  <AdminDraftStatus draft={newsDraft} />
+                  <p className="form-help">Koncept není veřejný. U již zveřejněné aktuality zůstává na webu poslední publikovaná verze.</p>
                   <div className="editor-fields">
                     <label>
                       Nadpis
@@ -12974,6 +13447,7 @@ function AdminWorkspace({
                       Datum
                       <input type="date" value={newsForm.date} onChange={(event) => setNewsForm((current) => ({ ...current, date: event.target.value }))} />
                     </label>
+                    <label>Naplánovat zveřejnění<input type="datetime-local" value={toLocalDateTime(newsForm.publishAt)} onChange={(event) => { if (event.currentTarget.validity.badInput) return; const publishAt = event.target.value ? new Date(event.target.value).toISOString() : null; setNewsForm((current) => current.publishAt === publishAt ? current : { ...current, publishAt }); }} /></label>
                     <label>
                       Rubrika / tag
                       <select
@@ -13025,7 +13499,7 @@ function AdminWorkspace({
                     </div>
                     <label className="editor-full">
                       Krátký text
-                      <textarea rows={3} value={newsForm.excerpt} onChange={(event) => setNewsForm((current) => ({ ...current, excerpt: event.target.value }))} required />
+                      <textarea rows={3} value={newsForm.excerpt} onChange={(event) => setNewsForm((current) => ({ ...current, excerpt: event.target.value }))} />
                     </label>
                   </div>
 
@@ -13089,8 +13563,7 @@ function AdminWorkspace({
                     </button>
                   </div>
 
-                  <div className="editor-body-grid">
-                    <label>
+                  <SplitView className="news-editor-split" height={36} minHeight={22} fillWidth defaultSplit={0.4} minSplit={0.25} maxSplit={0.7} collapseBelow="m" labels={{left:'Obsah aktuality',right:'Náhled celé stránky'}} leftPanel={<Column fill padding="8" overflowY="auto"><label>
                       Obsah
                       <textarea
                         ref={newsBodyRef}
@@ -13100,26 +13573,22 @@ function AdminWorkspace({
                         onChange={(event) => setNewsForm((current) => ({ ...current, body: event.target.value }))}
                         placeholder="<p>Text aktuality...</p>"
                       />
-                    </label>
-                    <div className="news-editor-preview">
-                      <span>Náhled</span>
-                      {newsForm.tag && <em className="news-tag">{newsForm.tag}</em>}
-                      <h4>{newsForm.title || 'Nadpis aktuality'}</h4>
-                      <p>{newsForm.excerpt || 'Krátký text aktuality.'}</p>
-                      <div className="news-body" dangerouslySetInnerHTML={{ __html: cleanNewsHtml(newsForm.body || '', newsForm.title || 'Obrázek k aktualitě') }} />
-                    </div>
-                  </div>
+                    </label></Column>} rightPanel={<Column fill overflowY="auto"><AdminPagePreview title="Náhled celé aktuality" path={newsPath({ ...newsForm, id: newsForm.id || 'admin-preview-news' })} records={homepageContent} slides={slides} news={[{ ...newsForm, id: newsForm.id || 'admin-preview-news' }, ...news.filter((item) => item.id !== newsForm.id && isPublicNews(item))]} collapsible={false} /></Column>} />
 
                   <div className="editor-actions">
-                    <button className="icon-tool tooltip-link primary wide" type="submit" data-tooltip="Uložit" aria-label="Uložit aktualitu">
+                    <button className="icon-tool tooltip-link wide" type="submit" data-news-action="draft" disabled={isSubmitting} aria-label="Uložit koncept">
                       <Save size={18} />
-                      <span>Uložit</span>
+                      <span>Uložit koncept</span>
                     </button>
+                    <button className="button primary" type="submit" data-news-action="published" disabled={isSubmitting}>Zveřejnit nyní</button>
+                    <button className="button secondary" type="submit" data-news-action="scheduled" disabled={isSubmitting || !newsForm.publishAt}>Naplánovat</button>
                     <button className="icon-tool tooltip-link wide" type="button" data-tooltip="Zavřít bez uložení" aria-label="Zavřít bez uložení" onClick={closeNewsDialog}>
                       <X size={18} />
                       <span>Zavřít</span>
                     </button>
                   </div>
+                  {newsForm.id && <AdminRevisionHistory entityType="news" entityId={newsForm.id} currentVersion={newsForm.version} currentUpdatedAt={newsForm.updatedAt} hasUnsavedChanges={newsDraft.dirty} onBusyChange={setRestoreBusy} onNotify={(message) => onNotify('info', message)} onRestored={(record) => { const restored = record as NewsItem; newsDraft.resetBaseline(restored); setNewsForm(restored); onNewsChange((current) => current.map((item) => item.id === restored.id ? restored : item)); }} />}
+
                 </form>
               </div>
             )}
@@ -13128,53 +13597,17 @@ function AdminWorkspace({
 
         {activeTab === 'content' && (
           <div className="content-admin-workspace">
-            <div className="content-editor-tabs" role="tablist" aria-label="Veřejný obsah webu">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={contentEditorTab === 'hero'}
-                className={contentEditorTab === 'hero' ? 'active' : ''}
-                onClick={() => selectContentEditorTab('hero')}
-              >
-                <Star size={17} /> Úvodní hero
-                <span>{slides.filter((item) => item.isActive).length}</span>
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={contentEditorTab === 'gallery'}
-                className={contentEditorTab === 'gallery' ? 'active' : ''}
-                onClick={() => selectContentEditorTab('gallery')}
-              >
-                <ImageIcon size={17} /> Galerie webu
-                <span>{homepageGalleryItems.filter((item) => item.isActive).length}</span>
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={contentEditorTab === 'sections'}
-                className={contentEditorTab === 'sections' ? 'active' : ''}
-                onClick={() => selectContentEditorTab('sections')}
-              >
-                <FileStack size={17} /> Další sekce
-                <span>{homepageSectionItems.filter((item) => item.isActive).length}</span>
-              </button>
-              <a className="button secondary" href={contentEditorTab === 'gallery' ? '/galerie' : '/'} target="_blank" rel="noreferrer">
-                <Eye size={16} /> {contentEditorTab === 'gallery' ? 'Náhled galerie' : 'Náhled webu'}
-              </a>
-            </div>
+            {contentEditorTab === 'sections' && <AdminHomepageComposer key={account.id} records={homepageContent} accountId={account.id} onSave={persistHomepageRecord} onDirtyChange={setComposerDirty} onPreviewChange={setComposerPreviewRecords} onEditSection={(id) => { if (id === 'hero' || id === 'gallery') selectContentEditorTab(id); else { const record = homepageContent.find((item) => item.id === id && item.contentType === 'section'); if (record) editHomepageContent(record); } }} onRestored={(record) => onHomepageContentChange((current) => [...current.filter((item) => item.id !== record.id), record])} />}
 
-            {contentEditorTab === 'hero' && <div className="admin-grid content-editor-panel" role="tabpanel">
-            <form className="admin-card hero-admin-form" onSubmit={saveSlide}>
+            {contentEditorTab === 'hero' && <div className="admin-grid content-editor-panel" role="region" aria-label="Editor obsahu">
+            <form className="admin-card hero-admin-form" onSubmit={guardAdminSubmit(saveSlide)}>
+              <AdminDraftStatus draft={slideDraft} />
               <div className="admin-card-header">
                 <div>
                   <p className="section-label">Homepage</p>
                   <h3>{slideForm.id ? 'Upravit hero slide' : 'Nový hero slide'}</h3>
                   <p className="form-help">Každý slide potřebuje nadpis, krátký text a obrázek. Pořadí určuje jeho pozici.</p>
                 </div>
-                <button className="button secondary" type="button" onClick={newSlide}>
-                  <Plus size={17} /> Nový slide
-                </button>
               </div>
               <label>
                 Nadpis
@@ -13249,6 +13682,7 @@ function AdminWorkspace({
                   </button>
                 )}
               </div>
+              {slideForm.id && <AdminRevisionHistory entityType="slide" entityId={slideForm.id} currentVersion={slideForm.version} currentUpdatedAt={slideForm.updatedAt} hasUnsavedChanges={slideDraft.dirty} onBusyChange={setRestoreBusy} onNotify={(message) => onNotify('info', message)} onRestored={(record) => { const restored = record as HomeSlide; slideDraft.resetBaseline(restored); setSlideForm(restored); onSlidesChange((current) => current.map((item) => item.id === restored.id ? restored : item)); }} />}
             </form>
             <div className="admin-card">
               <div className="admin-card-header">
@@ -13273,17 +13707,15 @@ function AdminWorkspace({
             </div>}
 
             {contentEditorTab === 'gallery' && (
-              <div className="admin-grid content-editor-panel" role="tabpanel">
-                <form className="admin-card homepage-content-form" onSubmit={saveHomepageContentItem}>
+              <div className="admin-grid content-editor-panel" role="region" aria-label="Editor obsahu">
+                <form className="admin-card homepage-content-form" onSubmit={guardAdminSubmit(saveHomepageContentItem)}>
+                  <AdminDraftStatus draft={homepageDraft} />
                   <div className="admin-card-header">
                     <div>
                       <p className="section-label">Veřejná fotogalerie</p>
                       <h3>{homepageContentForm.id ? 'Upravit snímek' : 'Nový snímek'}</h3>
                       <p className="form-help">Fotografie se zobrazí na samostatné stránce Galerie i ve slideshow na homepage.</p>
                     </div>
-                    <button className="button secondary" type="button" onClick={newHomepageGalleryItem}>
-                      <Plus size={17} /> Nový snímek
-                    </button>
                   </div>
                   <label>
                     Nadpis fotografie
@@ -13368,39 +13800,15 @@ function AdminWorkspace({
                   <button className="button primary" type="submit">
                     <Save size={18} /> Uložit snímek
                   </button>
+                  {homepageContentForm.id && <AdminRevisionHistory entityType="homepage" entityId={homepageContentForm.id} currentVersion={homepageContentForm.version} currentUpdatedAt={homepageContentForm.updatedAt} hasUnsavedChanges={homepageDraft.dirty} onBusyChange={setRestoreBusy} onNotify={(message) => onNotify('info', message)} onRestored={(record) => { const restored = record as HomepageContentItem; homepageDraft.resetBaseline(restored); setHomepageContentForm(restored); onHomepageContentChange((current) => current.map((item) => item.id === restored.id ? restored : item)); }} />}
                 </form>
 
-                <div className="admin-card">
-                  <div className="admin-card-header">
-                    <div>
-                      <h3>Fotografie v galerii</h3>
-                      <p className="form-help">Kliknutím načtete fotografii k úpravě. Skryté snímky zůstávají v archivu administrace.</p>
-                    </div>
-                    <Badge tone="info">{homepageGalleryItems.length} celkem</Badge>
-                  </div>
-                  <div className="homepage-content-list">
-                    {homepageGalleryItems.map((item) => (
-                      <button
-                        className={homepageContentForm.id === item.id ? 'active' : ''}
-                        key={item.id}
-                        type="button"
-                        onClick={() => editHomepageContent(item)}
-                      >
-                        <img src={resolvePublicFileUrl(item.imageUrl)} alt="" />
-                        <span>
-                          <strong>{item.title}</strong>
-                          <small>Pořadí {item.sortOrder} · {item.isActive ? 'zobrazeno' : 'skryto'}</small>
-                        </span>
-                        {item.isActive ? <Eye size={16} /> : <EyeOff size={16} />}
-                      </button>
-                    ))}
-                  </div>
-                </div>
+                <AdminGalleryBatch items={homepageGalleryItems} onSave={persistHomepageRecord} onUpload={onMediaUploadRequest ?? uploadMediaFile} onEdit={editHomepageContent} onBusyChange={setGalleryBusy} />
               </div>
             )}
 
             {contentEditorTab === 'sections' && (
-              <div className="admin-grid content-editor-panel" role="tabpanel">
+              <div className="admin-grid content-editor-panel" role="region" aria-label="Editor obsahu">
                 <div className="admin-card">
                   <div className="admin-card-header">
                     <div>
@@ -13428,7 +13836,8 @@ function AdminWorkspace({
                   </div>
                 </div>
 
-                <form className="admin-card homepage-content-form" onSubmit={saveHomepageContentItem}>
+                <form className="admin-card homepage-content-form" onSubmit={guardAdminSubmit(saveHomepageContentItem)}>
+                  <AdminDraftStatus draft={homepageDraft} />
                   <div className="admin-card-header">
                     <div>
                       <p className="section-label">Úprava sekce</p>
@@ -13511,11 +13920,14 @@ function AdminWorkspace({
                   <button className="button primary" type="submit">
                     <Save size={18} /> Uložit sekci
                   </button>
+                  {homepageContentForm.id && <AdminRevisionHistory entityType="homepage" entityId={homepageContentForm.id} currentVersion={homepageContentForm.version} currentUpdatedAt={homepageContentForm.updatedAt} hasUnsavedChanges={homepageDraft.dirty} onBusyChange={setRestoreBusy} onNotify={(message) => onNotify('info', message)} onRestored={(record) => { const restored = record as HomepageContentItem; homepageDraft.resetBaseline(restored); setHomepageContentForm(restored); onHomepageContentChange((current) => current.map((item) => item.id === restored.id ? restored : item)); }} />}
                 </form>
               </div>
             )}
           </div>
         )}
+
+        {activeTab === 'content' && <AdminPagePreview title="Náhled rozpracované úvodní stránky" records={workingPreviewRecords} slides={workingPreviewSlides} news={news.filter(isPublicNews)} />}
 
         {activeTab === 'materialOffers' && (
           <div className="material-offers-admin">
@@ -13564,7 +13976,7 @@ function AdminWorkspace({
               </div>
               <div className="material-offer-admin-list">
                 {filteredMaterialOffers.length === 0 && <p className="empty-note">V této kategorii zatím nejsou žádné nabídky.</p>}
-                {filteredMaterialOffers.map((offer) => {
+                {materialOfferPagination.items.map((offer) => {
                   const statusLabel = materialOfferStatusOptions.find((option) => option.value === offer.status)?.label || offer.status;
                   return (
                     <button
@@ -13586,6 +13998,7 @@ function AdminWorkspace({
                   );
                 })}
               </div>
+              <AdminPagination pagination={materialOfferPagination} label="materiálních nabídek" />
             </article>
 
             <article className="admin-card material-offer-detail-panel">
@@ -13754,13 +14167,15 @@ function AdminWorkspace({
                   <h3>Knihovna souborů</h3>
                   <p className="form-help">Obrázky, PDF a dokumenty dostupné z databáze i veřejné složky webu.</p>
                 </div>
-                <button className="icon-tool tooltip-link primary" type="button" data-tooltip="Nové médium" aria-label="Nové médium" onClick={() => openMediaDialog()}>
-                  <Plus size={18} />
-                </button>
+              </div>
+              <div className="admin-record-filters">
+                <label>Vyhledat médium<input type="search" value={mediaQuery} onChange={(event) => setMediaQuery(event.target.value)} placeholder="Název, soubor, popisek" /></label>
+                <label>Kategorie<select value={mediaCategory} onChange={(event) => setMediaCategory(event.target.value)}><option value="all">Všechny kategorie</option>{Array.from(new Set(mediaFiles.map((item) => item.category))).map((category) => <option key={category} value={category}>{category}</option>)}</select></label>
               </div>
               <div className="table-lite media-table">
                 {mediaFiles.length === 0 && <p className="empty-note">V databázi zatím nejsou uložená média. Slideshow níže používá veřejné soubory z webu.</p>}
-                {mediaFiles.map((file) => (
+                {filteredMedia.length === 0 && mediaFiles.length > 0 && <p className="empty-note">Žádné médium neodpovídá hledání.</p>}
+                {mediaPagination.items.map((file) => (
                   <div key={file.id}>
                     <strong>{file.title}</strong>
                     <span>{file.category} - {readableBytes(file.fileSize)}</span>
@@ -13771,6 +14186,7 @@ function AdminWorkspace({
                   </div>
                 ))}
               </div>
+              <AdminPagination pagination={mediaPagination} label="médií" />
             </article>
             <article className="admin-card">
               <h3>Aktuální vizuály</h3>
@@ -13794,7 +14210,7 @@ function AdminWorkspace({
               <p className="form-help">Schválením se uchazeči nastaví cílová role účtu. Zamítnutí pošle žadateli kapacitní zprávu do notifikací.</p>
               <div className="application-review-list">
                 {projectApplications.length === 0 && <p className="empty-note">Zatím není podaná žádná žádost.</p>}
-                {projectApplications.slice(0, 12).map((application) => (
+                {applicationPagination.items.map((application) => (
                   <article key={application.id} className={`application-review-row status-${application.status}`}>
                     <div>
                       <Badge tone={application.status === 'approved' ? 'success' : application.status === 'rejected' ? 'error' : 'info'}>
@@ -13833,13 +14249,19 @@ function AdminWorkspace({
                   </article>
                 ))}
               </div>
+              <AdminPagination pagination={applicationPagination} label="žádostí" />
             </article>
             <article className="admin-card">
               <h3>Uživatelé</h3>
               <p className="form-help">Role a aktivace účtů. Změny se ukládají přes admin API.</p>
+              <div className="admin-record-filters">
+                <label>Vyhledat uživatele<input type="search" value={userQuery} onChange={(event) => setUserQuery(event.target.value)} placeholder="Jméno, e-mail, telefon" /></label>
+                <label>Role<select value={userRoleFilter} onChange={(event) => setUserRoleFilter(event.target.value)}><option value="all">Všechny role</option>{adminRoleOptions.map((role) => <option key={role} value={role}>{roleLabels[role]}</option>)}</select></label>
+              </div>
               <div className="user-admin-list">
                 {managedUsers.length === 0 && <p className="empty-note">Seznam uživatelů není dostupný nebo je prázdný.</p>}
-                {managedUsers.map((user) => (
+                {filteredUsers.length === 0 && managedUsers.length > 0 && <p className="empty-note">Žádný uživatel neodpovídá hledání.</p>}
+                {userPagination.items.map((user) => (
                   <article key={user.id} className="user-admin-row">
                     <button className="user-admin-main" type="button" onClick={() => openUserDialog(user)}>
                       <strong>{user.name}</strong>
@@ -13882,6 +14304,7 @@ function AdminWorkspace({
                   </article>
                 ))}
               </div>
+              <AdminPagination pagination={userPagination} label="uživatelů" />
             </article>
             <article className="admin-card">
               <h3>Role</h3>
@@ -13904,9 +14327,6 @@ function AdminWorkspace({
                   <h3>Notifikace</h3>
                   <p className="form-help">{unreadNotifications.length} nepřečtených upozornění, {interactionActivityCount} veřejných interakcí.</p>
                 </div>
-                <button className="icon-tool tooltip-link primary" type="button" data-tooltip="Nová notifikace" aria-label="Nová notifikace" onClick={() => openNotificationDialog()}>
-                  <Plus size={18} />
-                </button>
               </div>
               <div className="notification-toolbar">
                 <label className="notification-search">
@@ -14031,8 +14451,9 @@ function AdminWorkspace({
                           {notificationSearch ? 'Pro hledání nejsou žádné aktivní notifikace.' : 'Žádné aktivní notifikace nečekají na reakci.'}
                         </p>
                       )}
-                      {activeAdminNotifications.map((notification) => renderNotificationRow(notification))}
+                      {activeNotificationPagination.items.map((notification) => renderNotificationRow(notification))}
                     </div>
+                    <AdminPagination pagination={activeNotificationPagination} label="notifikací" />
 
                     <details className="notification-archive-panel" open={Boolean(notificationSearch)}>
                       <summary>
@@ -14050,11 +14471,9 @@ function AdminWorkspace({
                             {notificationSearch ? 'V archivu pro hledání nic není.' : 'Archiv je zatím prázdný.'}
                           </p>
                         )}
-                        {archivedAdminNotifications.slice(0, 24).map((notification) => renderNotificationRow(notification, true))}
-                        {archivedAdminNotifications.length > 24 && (
-                          <p className="empty-note">Zobrazeno prvních 24 záznamů. Zúžte výběr přes hledání podle názvu, typu nebo data.</p>
-                        )}
+                        {archivedNotificationPagination.items.map((notification) => renderNotificationRow(notification, true))}
                       </div>
+                      <AdminPagination pagination={archivedNotificationPagination} label="archivu notifikací" />
                     </details>
                   </>
                 );
@@ -14080,24 +14499,29 @@ function AdminWorkspace({
           </div>
         )}
 
+        {activeTab === 'designSystem' && <AdminDesignSystem />}
+
         {activeTab === 'settings' && (
           <div className="admin-grid">
+            <article className="admin-card">
+              <AccountSecurity onReauthenticate={onLogout} />
+            </article>
             <article className="admin-card">
               <div className="admin-card-header">
                 <div>
                   <h3>Profil organizace</h3>
-                  <p className="form-help">Veřejné údaje, SEO a cookie režim.</p>
+                  <p className="form-help">Veřejné kontakty, název projektu a výchozí metadata webu.</p>
                 </div>
-                <button className="icon-tool tooltip-link" type="button" data-tooltip="Upravit profil" aria-label="Upravit profil organizace" onClick={() => setAdminDialog({ type: 'settings', section: 'organization' })}>
-                  <Settings size={17} />
-                </button>
               </div>
               <div className="table-lite">
-                <div><strong>Název</strong><span>{settingsDraft.organizationName}</span></div>
-                <div><strong>Primární barva</strong><span>{settingsDraft.primaryColor}</span></div>
-                <div><strong>SEO titulek</strong><span>{settingsDraft.seoTitle}</span></div>
-                <div><strong>Cookies</strong><span>{settingsDraft.cookiesMode}</span></div>
+                <div><strong>Název</strong><span>{siteSettings.organizationName}</span></div>
+                <div><strong>E-mail</strong><span>{siteSettings.publicContact.email}</span></div>
+                <div><strong>Telefon</strong><span>{siteSettings.publicContact.phoneDisplay}</span></div>
+                <div><strong>SEO titulek</strong><span>{siteSettings.seoTitle}</span></div>
+                <div><strong>Uloženo</strong><span>{siteSettings.updatedAt ? new Date(siteSettings.updatedAt).toLocaleString('cs-CZ') : 'Výchozí nastavení projektu'}</span></div>
               </div>
+              {settingsError && <p className="empty-note" role="alert">{settingsError}</p>}
+              <p className="form-help">Kontakty a výchozí metadata se načítají z databáze. Statické náhledy pro vyhledávače vznikají při nasazení webu.</p>
             </article>
             <article className="admin-card">
               <div className="admin-card-header">
@@ -14105,16 +14529,14 @@ function AdminWorkspace({
                   <h3>Bezpečnost</h3>
                   <p className="form-help">Přístupy, role a ochrana účtů.</p>
                 </div>
-                <button className="icon-tool tooltip-link" type="button" data-tooltip="Upravit bezpečnost" aria-label="Upravit bezpečnost" onClick={() => setAdminDialog({ type: 'settings', section: 'security' })}>
-                  <ShieldCheck size={17} />
-                </button>
+                <ShieldCheck size={20} />
               </div>
               <div className="table-lite">
-                <div><strong>Login</strong><span>{settingsDraft.loginMode}</span></div>
-                <div><strong>Role</strong><span>{settingsDraft.rolesMode}</span></div>
-                <div><strong>Reset hesla</strong><span>{settingsDraft.passwordResetMode}</span></div>
-                <div><strong>2FA</strong><span>{settingsDraft.twoFactorMode}</span></div>
+                <div><strong>Přihlášení</strong><span>Serverová relace a chráněné API</span></div>
+                <div><strong>Oprávnění</strong><span>Role uživatele ověřovaná na serveru</span></div>
+                <div><strong>Obnova přístupu</strong><span>Časově omezený reset hesla</span></div>
               </div>
+              <button className="button secondary" type="button" onClick={() => selectAdminTab('users')}><Users size={17} /> Spravovat přístupy</button>
             </article>
           </div>
         )}
@@ -14138,17 +14560,16 @@ function AdminWorkspace({
           onPrintForm={printForm}
           onDownloadFilledPdf={downloadFilledPdf}
           onRegisterDocument={registerPreparedDocument}
-          onSaveMedia={saveMediaDialog}
-          onSaveUser={saveUserDialog}
+          onSaveMedia={guardAdminSubmit(saveMediaDialog)}
+          onSaveUser={guardAdminSubmit(saveUserDialog)}
           onResetUserPassword={resetManagedUserPassword}
           onDeleteUser={deleteManagedUser}
-          onSaveNotification={saveNotificationDialog}
+          onSaveNotification={guardAdminSubmit(saveNotificationDialog)}
           onMarkNotificationRead={markNotificationRead}
-          onSaveSettings={saveSettingsDialog}
+          onSaveSettings={guardAdminSubmit(saveSettingsDialog)}
         />
-        <WorkspaceBottomNav items={adminNavItems} active={activeTab} onSelect={selectAdminTab} />
       </div>
-    </section>
+    </section></OnceLayoutProvider>
   );
 }
 
@@ -14510,15 +14931,14 @@ function AdminDetailDialog({
           </div>
           <div className="editor-title-actions">{closeButton}</div>
         </div>
-        {dialog.section === 'organization' ? (
           <div className="editor-fields">
             <label>
               Název organizace
               <input value={settingsDraft.organizationName} onChange={(event) => setSettingsDraft((current) => ({ ...current, organizationName: event.target.value }))} />
             </label>
             <label>
-              Primární barva
-              <input value={settingsDraft.primaryColor} onChange={(event) => setSettingsDraft((current) => ({ ...current, primaryColor: event.target.value }))} />
+              Veřejný e-mail
+              <input type="email" value={settingsDraft.email} onChange={(event) => setSettingsDraft((current) => ({ ...current, email: event.target.value }))} required />
             </label>
             <label className="editor-full">
               SEO titulek
@@ -14529,30 +14949,10 @@ function AdminDetailDialog({
               <textarea rows={4} value={settingsDraft.seoDescription} onChange={(event) => setSettingsDraft((current) => ({ ...current, seoDescription: event.target.value }))} />
             </label>
             <label className="editor-full">
-              Cookies režim
-              <input value={settingsDraft.cookiesMode} onChange={(event) => setSettingsDraft((current) => ({ ...current, cookiesMode: event.target.value }))} />
+              Veřejný telefon
+              <input type="tel" value={settingsDraft.phone} onChange={(event) => setSettingsDraft((current) => ({ ...current, phone: event.target.value }))} required />
             </label>
           </div>
-        ) : (
-          <div className="editor-fields">
-            <label>
-              Login
-              <input value={settingsDraft.loginMode} onChange={(event) => setSettingsDraft((current) => ({ ...current, loginMode: event.target.value }))} />
-            </label>
-            <label>
-              Role
-              <input value={settingsDraft.rolesMode} onChange={(event) => setSettingsDraft((current) => ({ ...current, rolesMode: event.target.value }))} />
-            </label>
-            <label>
-              Reset hesla
-              <input value={settingsDraft.passwordResetMode} onChange={(event) => setSettingsDraft((current) => ({ ...current, passwordResetMode: event.target.value }))} />
-            </label>
-            <label>
-              2FA
-              <input value={settingsDraft.twoFactorMode} onChange={(event) => setSettingsDraft((current) => ({ ...current, twoFactorMode: event.target.value }))} />
-            </label>
-          </div>
-        )}
         <div className="editor-actions">
           <button className="button primary" type="submit">
             <Save size={18} /> Uložit nastavení
@@ -14575,7 +14975,7 @@ const appRoot =
 appRoot.render(
   <React.StrictMode>
     <AppProviders>
-      <App />
+      <SiteSettingsProvider><App /></SiteSettingsProvider>
     </AppProviders>
   </React.StrictMode>
 );

@@ -353,6 +353,7 @@ const { withPreviewServer } = require('./e2e-preview-server.cjs');
 
   await page.getByRole('dialog', { name: 'Detail média' }).getByRole('button', { name: 'Zavřít', exact: true }).click();
   const adminSidebar = page.getByRole('complementary', { name: 'Admin menu' });
+  await adminSidebar.getByRole('button', { name: 'Oblast Obsah webu', exact: true }).click();
   await adminSidebar.getByRole('button', { name: /Aktuality Publikace a archiv/ }).click();
   await page.getByRole('button', { name: 'Nová aktualita', exact: true }).click();
   const newsDialog = page.getByRole('dialog', { name: 'Editor aktuality' });
@@ -371,6 +372,53 @@ const { withPreviewServer } = require('./e2e-preview-server.cjs');
   const generatedSlug = await newsDialog.locator('label').filter({ hasText: 'URL název stránky' }).locator('input').inputValue();
   if (generatedSlug !== 'nova-testovaci-aktualita') {
     throw new Error(`News slug was not generated from title: ${generatedSlug}`);
+  }
+  await newsDialog.getByRole('button', { name: 'Zavřít editor', exact: true }).click();
+
+  await adminSidebar.getByRole('button', { name: 'Oblast Klienti', exact: true }).click();
+  await adminSidebar.getByRole('button', { name: /Tools ID, čárové kódy, QR/ }).click();
+  if (!(await page.getByRole('heading', { name: 'Tools', exact: true, level: 1 }).isVisible())) {
+    throw new Error('The client navigation group should expose Tools.');
+  }
+  await adminSidebar.getByRole('button', { name: 'Oblast Přehled', exact: true }).click();
+  await page.locator('.workspace-topbar').getByRole('button', { name: 'Nový klient', exact: true }).click();
+  if (!(await adminSidebar.getByRole('button', { name: /Klienti Seznam, detail, stav/ }).getAttribute('aria-current'))) {
+    throw new Error('Quick actions should select the matching sidebar section.');
+  }
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  const adminMenuButton = page.getByRole('button', { name: 'Menu administrace', exact: true });
+  await adminMenuButton.click();
+  const adminDrawer = page.getByRole('dialog', { name: 'Menu administrace', exact: true });
+  await adminDrawer.waitFor({ state: 'visible' });
+  const navigationAreas = [
+    ['Přehled', ['Dashboard', 'Notifikace']],
+    ['Klienti', ['Klienti', 'Tiskové formuláře', 'Tools', 'Archiv kódů']],
+    ['Obsah webu', ['Aktuality', 'Obsah webu', 'Média', 'Design systém']],
+    ['Správa', ['Materiální dary', 'Uživatelé a role', 'Nastavení']]
+  ];
+  for (const [area, sections] of navigationAreas) {
+    await adminDrawer.getByRole('button', { name: `Oblast ${area}`, exact: true }).click();
+    for (const section of sections) {
+      if (!(await adminDrawer.getByRole('button', { name: new RegExp(`^${section} `) }).isVisible())) {
+        throw new Error(`The mobile navigation is missing ${section}.`);
+      }
+    }
+  }
+  await adminDrawer.getByRole('button', { name: /Uživatelé a role Admin, editor, user/ }).click();
+  await adminDrawer.waitFor({ state: 'hidden' });
+  if (!(await page.getByRole('heading', { name: 'Uživatelé a role', exact: true, level: 1 }).isVisible())) {
+    throw new Error('Selecting a mobile section should open it and close the drawer.');
+  }
+  await adminMenuButton.click();
+  await adminDrawer.waitFor({ state: 'visible' });
+  await page.keyboard.press('Escape');
+  await adminDrawer.waitFor({ state: 'hidden' });
+  if (!(await adminMenuButton.evaluate((button) => button === document.activeElement))) {
+    throw new Error('Closing the mobile menu should restore focus to its trigger.');
+  }
+  if (await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1)) {
+    throw new Error('The admin navigation overflows on mobile.');
   }
 
   await browser.close();

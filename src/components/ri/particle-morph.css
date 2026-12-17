@@ -1,0 +1,285 @@
+.ri-particle-morph {
+  --ri-particle-stage: oklch(0.13 0.005 150);
+  --ri-particle-light: oklch(0.94 0.035 90);
+  --ri-particle-gold-light: oklch(0.85 0.14 88);
+  --ri-particle-gold: oklch(0.68 0.12 85);
+  --ri-particle-neon: oklch(0.78 0.2 145);
+  --ri-particle-primary: oklch(0.52 0.12 150);
+  --ri-particle-forest: oklch(0.25 0.04 155);
+  --ri-particle-border: oklch(0.92 0.015 150);
+  --ri-particle-paper: oklch(0.976 0.006 140);
+  --ri-particle-ink-1: var(--ri-particle-light);
+  --ri-particle-ink-2: var(--ri-particle-gold-light);
+  --ri-particle-ink-3: var(--ri-particle-gold);
+  --ri-particle-ink-4: var(--ri-particle-neon);
+  --ri-particle-glow-1: transparent;
+  --ri-particle-glow-2: transparent;
+  --ri-particle-glow-3: transparent;
+  --ri-particle-glow-4: transparent;
+  width: 100%;
+  min-width: 0;
+  margin-inline: auto;
+  overflow: hidden;
+  color: var(--text, oklch(0.24 0.035 155));
+  font-family: "Poppins", ui-sans-serif, system-ui, sans-serif;
+}
+
+.ri-particle-morph[data-appearance='light'] {
+  --ri-particle-stage: oklch(0.985 0.01 155);
+  --ri-particle-ink-1: oklch(0.42 0.13 165);
+  --ri-particle-ink-2: oklch(0.5 0.17 145);
+  --ri-particle-ink-3: oklch(0.47 0.14 185);
+  --ri-particle-ink-4: oklch(0.48 0.13 220);
+  --ri-particle-glow-1: oklch(0.77 0.22 155);
+  --ri-particle-glow-2: oklch(0.8 0.22 135);
+  --ri-particle-glow-3: oklch(0.8 0.16 185);
+  --ri-particle-glow-4: oklch(0.77 0.16 215);
+}
+
+.ri-particle-morph__header-top {
+  display: flex;
+  width: 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ri-particle-morph__appearance {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ri-particle-morph *,
+.ri-particle-morph *::before,
+.ri-particle-morph *::after {
+  box-sizing: border-box;
+}
+
+.ri-particle-morph__header {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  padding: 20px;
+}
+
+.ri-particle-morph .ri-particle-morph__tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 10px;
+  border: 1px solid var(--ri-particle-forest);
+  border-radius: 8px;
+  background: var(--ri-particle-forest);
+  color: var(--ri-particle-light);
+  font-size: 12px !important;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.ri-particle-morph .ri-particle-morph__heading {
+  margin: 0;
+  font-family: inherit;
+  font-size: clamp(24px, 3vw, 32px) !important;
+  font-weight: 600 !important;
+  line-height: 1.2 !important;
+  letter-spacing: -0.02em;
+}
+
+.ri-particle-morph .ri-particle-morph__muted {
+  margin: 0;
+  color: var(--muted, oklch(0.48 0.025 155));
+  font-size: 12px !important;
+  line-height: 1.6;
+}
+
+.ri-particle-morph__stage {
+  position: relative;
+  overflow: hidden;
+  border-radius: 14px;
+  background: var(--ri-particle-stage);
+  border: 1px solid transparent;
+}
+
+.ri-particle-morph[data-appearance='light'] .ri-particle-morph__stage {
+  border-color: var(--ri-particle-border);
+  background-image: radial-gradient(ellipse at 28% 42%, oklch(0.95 0.04 150 / 0.5), transparent 65%), radial-gradient(ellipse at 75% 60%, oklch(0.96 0.035 200 / 0.45), transparent 65%);
+}
+
+.ri-particle-morph__glow {
+  position: absolute;
+  inset: 0;
+  display: none;
+  width: 100%;
+  height: 100%;
+  opacity: 0.48;
+  filter: blur(2px) saturate(1.3);
+  pointer-events: none;
+}
+
+.ri-particle-morph[data-appearance='light'] .ri-particle-morph__glow {
+  display: block;
+}
+
+.ri-particle-morph__canvas {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  touch-action: pan-y;
+}
+
+.ri-particle-morph__controls {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  padding: 16px;
+}
+
+.ri-particle-morph .ri-particle-morph__label {
+  display: block;
+  margin: 0;
+  font-size: 12px !important;
+  font-weight: 500;
+}
+
+.ri-particle-morph__input-wrap {
+  position: relative;
+  width: 100%;
+}
+
+.ri-particle-morph__input-wrap > svg {
+  position: absolute;
+  top: 50%;
+  left: 12px;
+  color: var(--ri-particle-primary);
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.ri-particle-morph .ri-particle-morph__input {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  margin: 0;
+  padding: 10px 12px 10px 40px;
+  border: 1px solid var(--ri-particle-border);
+  border-radius: 10px;
+  background: var(--surface, #fff);
+  color: inherit;
+  font: inherit;
+  font-size: 14px !important;
+}
+
+.ri-particle-morph__shape-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ri-particle-morph .ri-particle-morph__button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 36px;
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--ri-particle-border);
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12px !important;
+  font-weight: 500;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+.ri-particle-morph .ri-particle-morph__button:hover:not(:disabled):not([aria-pressed='true']) {
+  border-color: var(--ri-particle-primary);
+  background: color-mix(in oklch, var(--ri-particle-primary) 9%, transparent);
+}
+
+.ri-particle-morph .ri-particle-morph__button[aria-pressed='true'] {
+  border-color: var(--ri-particle-primary);
+  background: var(--ri-particle-primary);
+  color: var(--ri-particle-light);
+}
+
+.ri-particle-morph .ri-particle-morph__playback {
+  border-color: transparent;
+  color: var(--ri-particle-primary);
+}
+
+.ri-particle-morph .ri-particle-morph__playback[aria-pressed='true'] {
+  background: transparent;
+  color: var(--ri-particle-primary);
+}
+
+.ri-particle-morph .ri-particle-morph__button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.ri-particle-morph .ri-particle-morph__button:focus-visible,
+.ri-particle-morph .ri-particle-morph__input:focus-visible {
+  outline: 2px solid var(--ri-particle-gold);
+  outline-offset: 3px;
+}
+
+.ri-particle-morph__sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+.ri-particle-morph--presentation {
+  overflow: visible;
+}
+
+.ri-particle-morph--presentation .ri-particle-morph__stage {
+  overflow: visible;
+  border: 0;
+  border-radius: 0;
+}
+
+.ri-particle-morph--presentation[data-appearance='light'] .ri-particle-morph__stage {
+  background: transparent;
+  background-image: none;
+}
+
+.ri-particle-morph[data-pulse='true'] .ri-particle-morph__stage {
+  transform-origin: center;
+  animation: ri-particle-morph-pulse 3s ease-in-out infinite;
+  animation-play-state: paused;
+}
+
+.ri-particle-morph[data-pulse='true'][data-animating='true'] .ri-particle-morph__stage {
+  animation-play-state: running;
+}
+
+@keyframes ri-particle-morph-pulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.025); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ri-particle-morph .ri-particle-morph__button {
+    transition: none;
+  }
+
+  .ri-particle-morph[data-pulse='true'] .ri-particle-morph__stage {
+    animation: none;
+    transform: none;
+  }
+}

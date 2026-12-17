@@ -4,12 +4,30 @@
     <script>
       window.dataLayer = window.dataLayer || [];
       function gtag(){dataLayer.push(arguments);}
+      var restartConsentVersion = '2026-12';
+      var restartConsent = { statistics: false, marketing: false, restored: false };
+      try {
+        var storedRestartPreferences = JSON.parse(window.localStorage.getItem('restart-cookie-preferences') || 'null');
+        if (
+          storedRestartPreferences &&
+          storedRestartPreferences.version === restartConsentVersion &&
+          storedRestartPreferences.necessary === true &&
+          typeof storedRestartPreferences.statistics === 'boolean' &&
+          typeof storedRestartPreferences.marketing === 'boolean'
+        ) {
+          restartConsent = {
+            statistics: storedRestartPreferences.statistics,
+            marketing: storedRestartPreferences.marketing,
+            restored: true
+          };
+        }
+      } catch {}
       gtag('consent', 'default', {
-        analytics_storage: 'denied',
-        ad_storage: 'denied',
-        ad_user_data: 'denied',
-        ad_personalization: 'denied',
-        personalization_storage: 'denied',
+        analytics_storage: restartConsent.restored && restartConsent.statistics ? 'granted' : 'denied',
+        ad_storage: restartConsent.restored && restartConsent.marketing ? 'granted' : 'denied',
+        ad_user_data: restartConsent.restored && restartConsent.marketing ? 'granted' : 'denied',
+        ad_personalization: restartConsent.restored && restartConsent.marketing ? 'granted' : 'denied',
+        personalization_storage: restartConsent.restored && restartConsent.marketing ? 'granted' : 'denied',
         functionality_storage: 'granted',
         security_storage: 'granted',
         wait_for_update: 500

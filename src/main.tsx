@@ -340,6 +340,7 @@ const staticPages: Record<string, { label: string; title: string; lead: string; 
     lead: 'Osobní údaje zpracováváme pouze v rozsahu potřebném pro komunikaci, registraci, klientskou podporu, administraci a zákonné povinnosti.',
     sections: [
       { title: 'Rozsah údajů', text: 'Typicky zpracováváme identifikační, kontaktní, registrační a provozní údaje. Citlivé údaje patří pouze do chráněné administrace a formulářů.' },
+      { title: 'Měření kampaní Google', text: 'Pokud povolíte marketingové cookies a úspěšně odešlete materiálovou nabídku s e-mailem, odešleme Googlu e-mail a případný validní telefon v podobě SHA-256 hashů pro měření výsledků kampaní. Hodnoty hashujeme v prohlížeči před odesláním. Údaje z klientských, registračních ani přihlašovacích formulářů k tomuto účelu neposíláme. Souhlas můžete kdykoli změnit v nastavení cookies.' },
       { title: 'Práva subjektu údajů', text: 'Uživatel může požádat o přístup, opravu, omezení zpracování nebo výmaz tam, kde tomu nebrání zákonná povinnost.' }
     ]
   },
@@ -357,7 +358,7 @@ const staticPages: Record<string, { label: string; title: string; lead: string; 
     title: 'Webové GDPR',
     lead: 'Web pracuje s technickými cookies a může používat statistické nebo marketingové nástroje pouze podle zvoleného souhlasu.',
     sections: [
-      { title: 'Cookies', text: 'Technické cookies jsou nutné pro základní fungování webu. Statistiky a marketing lze spravovat v nastavení cookies.' },
+      { title: 'Cookies', text: 'Technické cookies jsou nutné pro základní fungování webu. Statistiky a marketing lze spravovat v nastavení cookies. Při marketingovém souhlasu se e-mail (pokud ho nabídka obsahuje) a případný validní telefon z úspěšně odeslané materiálové nabídky odešlou Googlu jako SHA-256 hash pro měření kampaní.' },
       { title: 'Formuláře a účty', text: 'Přihlašovací a registrační formuláře používají potvrzení vstupu do chráněné zóny a oddělují klientské a administrátorské prostředí.' }
     ]
   }
@@ -1252,6 +1253,7 @@ type CookiePreferences = {
 };
 
 const COOKIE_PREFERENCES_EVENT = 'restart-cookie-preferences-changed';
+const COOKIE_CONSENT_VERSION = '2026-12';
 
 type CookieCatalogItem = {
   name: string;
@@ -5424,6 +5426,7 @@ function MaterialOfferForm({ config }: { config: MaterialSupportPageConfig }) {
           contentBase64: await fileToBase64(file)
         }))
       );
+      const submittedContact = { email: draft.email, phone: draft.phone };
       const offer = await submitMaterialOffer({ ...draft, offerType: config.offerType, photos: uploadedPhotos });
       photos.forEach((photo) => URL.revokeObjectURL(photo.previewUrl));
       setPhotos([]);
@@ -5431,7 +5434,10 @@ function MaterialOfferForm({ config }: { config: MaterialSupportPageConfig }) {
       setFileInputKey((current) => current + 1);
       setCompletedOfferId(offer.id);
       startedRef.current = false;
-      trackAnalyticsEvent('material_offer_submit_success', { offer_type: config.offerType, photo_count: uploadedPhotos.length });
+      void trackMaterialOfferSuccess(
+        { offer_type: config.offerType, photo_count: uploadedPhotos.length },
+        submittedContact
+      );
       setMessage({ tone: 'success', title: 'Nabídku jsme přijali', text: 'Děkujeme. Nabídku prověříme a ozveme se kvůli dalšímu postupu.' });
     } catch (error) {
       trackAnalyticsEvent('material_offer_submit_error', {
@@ -6883,11 +6889,15 @@ function TransparencyDocumentsPage({
 
 const linkedInProfileUrl = 'https://cz.linkedin.com/in/david-koz%C3%A1k-5b1ab5365?trk=profile-badge';
 
+let activeMarketingConsent: boolean | null = null;
+
 function storedMarketingConsent() {
+  if (activeMarketingConsent !== null) return activeMarketingConsent;
   try {
     const stored = window.localStorage.getItem('restart-cookie-preferences');
     if (!stored) return false;
-    return (JSON.parse(stored) as Partial<CookiePreferences>).marketing === true;
+    const preferences = JSON.parse(stored) as Partial<CookiePreferences>;
+    return preferences.version === COOKIE_CONSENT_VERSION && preferences.marketing === true;
   } catch {
     return false;
   }
@@ -6900,7 +6910,10 @@ function LinkedInProfileBadge({ onOpenCookieSettings }: { onOpenCookieSettings: 
   const badgeRef = React.useRef<HTMLDivElement>(null);
 
   React.useEffect(() => {
-    const syncFromStorage = () => setMarketingAllowed(storedMarketingConsent());
+    const syncFromStorage = () => {
+      activeMarketingConsent = null;
+      setMarketingAllowed(storedMarketingConsent());
+    };
     const syncFromPreferences = (event: Event) => {
       const preferences = (event as CustomEvent<CookiePreferences>).detail;
       setMarketingAllowed(preferences?.marketing === true);
@@ -7592,6 +7605,7 @@ const categoryLabels: Record<CookieCategory, string> = {
 };
 
 const applyGoogleConsentMode = (preferences: Pick<CookiePreferences, 'statistics' | 'marketing'>) => {
+  activeMarketingConsent = preferences.marketing;
   const gtag = (window as typeof window & { gtag?: (...args: unknown[]) => void }).gtag;
   if (!gtag) return;
   gtag('consent', 'update', {
@@ -7605,10 +7619,63 @@ const applyGoogleConsentMode = (preferences: Pick<CookiePreferences, 'statistics
   });
 };
 
-const trackAnalyticsEvent = (eventName: string, params: Record<string, string | number | boolean> = {}) => {
+type AnalyticsEventParameter = string | number | boolean | Record<string, string>;
+
+const trackAnalyticsEvent = (eventName: string, params: Record<string, AnalyticsEventParameter> = {}) => {
   const gtag = (window as typeof window & { gtag?: (...args: unknown[]) => void }).gtag;
   if (!gtag) return;
   gtag('event', eventName, params);
+};
+
+const hashGoogleUserData = async (value: string) => {
+  const normalized = value.trim().toLowerCase();
+  if (!normalized || !window.crypto?.subtle) return null;
+  const digest = await window.crypto.subtle.digest('SHA-256', new TextEncoder().encode(normalized));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+};
+
+const normalizeCzechPhoneForGoogle = (value: string) => {
+  const compact = value.trim().replace(/[^\d+]/g, '');
+  if (compact.startsWith('+')) {
+    const international = `+${compact.slice(1).replace(/\D/g, '')}`;
+    return /^\+[1-9]\d{10,14}$/.test(international) ? international : null;
+  }
+  const digits = compact.replace(/\D/g, '');
+  if (/^\d{9}$/.test(digits)) return `+420${digits}`;
+  if (/^420\d{9}$/.test(digits)) return `+${digits}`;
+  return null;
+};
+
+const trackMaterialOfferSuccess = async (
+  params: { offer_type: string; photo_count: number },
+  contact: { email: string; phone: string }
+) => {
+  if (!storedMarketingConsent() || !contact.email.trim()) {
+    trackAnalyticsEvent('material_offer_submit_success', params);
+    return;
+  }
+
+  try {
+    const emailHash = await hashGoogleUserData(contact.email);
+    if (!emailHash || !storedMarketingConsent()) {
+      trackAnalyticsEvent('material_offer_submit_success', params);
+      return;
+    }
+
+    const userData: Record<string, string> = { sha256_email_address: emailHash };
+    const phone = normalizeCzechPhoneForGoogle(contact.phone);
+    if (phone) {
+      const phoneHash = await hashGoogleUserData(phone);
+      if (phoneHash && storedMarketingConsent()) userData.sha256_phone_number = phoneHash;
+    }
+
+    trackAnalyticsEvent(
+      'material_offer_submit_success',
+      storedMarketingConsent() ? { ...params, user_data: userData } : params
+    );
+  } catch {
+    trackAnalyticsEvent('material_offer_submit_success', params);
+  }
 };
 
 function CookieConsent({
@@ -7620,32 +7687,21 @@ function CookieConsent({
   inline?: boolean;
   onClose?: () => void;
 }) {
-  const [legacyAccepted, setLegacyAccepted] = useStoredState('restart-cookie-consent', false);
   const [preferences, setPreferences] = useStoredState<CookiePreferences | null>('restart-cookie-preferences', null);
   const [manageOpen, setManageOpen] = React.useState(false);
   const [statistics, setStatistics] = React.useState(false);
   const [marketing, setMarketing] = React.useState(false);
   const { notify } = useToast();
-  const shouldShowBanner = !preferences && !forceOpen;
+  const currentPreferences = preferences?.version === COOKIE_CONSENT_VERSION ? preferences : null;
+  const shouldShowBanner = !currentPreferences && !forceOpen;
   const shouldShowManager = forceOpen || manageOpen;
 
   React.useEffect(() => {
-    if (preferences || !legacyAccepted) return;
-    setPreferences({
-      necessary: true,
-      statistics: true,
-      marketing: true,
-      decidedAt: new Date().toISOString(),
-      version: '2026-06'
-    });
-  }, [legacyAccepted, preferences, setPreferences]);
-
-  React.useEffect(() => {
-    if (!preferences) return;
-    setStatistics(preferences.statistics);
-    setMarketing(preferences.marketing);
-    applyGoogleConsentMode(preferences);
-  }, [preferences, forceOpen]);
+    if (!currentPreferences) return;
+    setStatistics(currentPreferences.statistics);
+    setMarketing(currentPreferences.marketing);
+    applyGoogleConsentMode(currentPreferences);
+  }, [currentPreferences, forceOpen]);
 
   if (!shouldShowBanner && !shouldShowManager) return null;
 
@@ -7660,11 +7716,10 @@ function CookieConsent({
       statistics: nextStatistics,
       marketing: nextMarketing,
       decidedAt: new Date().toISOString(),
-      version: '2026-06'
+      version: COOKIE_CONSENT_VERSION
     };
     setPreferences(nextPreferences);
     window.dispatchEvent(new CustomEvent<CookiePreferences>(COOKIE_PREFERENCES_EVENT, { detail: nextPreferences }));
-    setLegacyAccepted(true);
     setStatistics(nextStatistics);
     setMarketing(nextMarketing);
     notify('success', 'Nastavení cookies uloženo', 'Volby můžete kdykoliv změnit v patičce webu.');
@@ -7672,8 +7727,8 @@ function CookieConsent({
   };
 
   const openManager = () => {
-    setStatistics(preferences?.statistics ?? false);
-    setMarketing(preferences?.marketing ?? false);
+    setStatistics(currentPreferences?.statistics ?? false);
+    setMarketing(currentPreferences?.marketing ?? false);
     setManageOpen(true);
   };
 
@@ -7720,7 +7775,7 @@ function CookieConsent({
               checked={marketing}
               onChange={setMarketing}
               label="Marketingové cookies"
-              description="Používají se pro vložený obsah, kampaně a měření externích služeb, pokud je zapojíme."
+              description="Používají se pro vložený obsah a měření kampaní. Při jejich souhlasu můžeme Googlu poslat SHA-256 hash e-mailu a případného telefonu z úspěšně odeslané materiálové nabídky."
             />
           </div>
 
